@@ -15,7 +15,12 @@ they are the conditions under which a *deployed* server refuses to start
   non-routable name) must have an explicit admission policy: a non-empty
   allow-list, or `security.oidc.allow_open_registration: true`. With both
   lists empty the OIDC flow admits *any* verified Google account — fine for a
-  laptop, never an accidental default for a public hostname.
+  laptop, never an accidental default for a public hostname;
+* transport — `server.base_url` is `https://`, unless it names this machine's
+  loopback (development). Plain http to any other host would carry OIDC codes,
+  access tokens and device proofs across the network in the clear; the desktop
+  companion and Android App Links refuse such a server anyway, so it can only
+  have been a mistake (docs/DEPLOYMENT.md §5, "Remote connections").
 
 `server/composition/main.py` calls `check_deployment` before building the
 application; a failure is a `ConfigError`, the same fail-closed path as any
@@ -58,10 +63,34 @@ def remotely_exposed(config: AppConfig) -> bool:
     return not (_is_local_name(config.server.host) and _is_local_name(urlsplit(config.server.base_url).hostname))
 
 
+def _is_loopback_host(host: str | None) -> bool:
+    if not host:
+        return False
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def transport_problems(config: AppConfig) -> list[str]:
+    parts = urlsplit(config.server.base_url)
+    if parts.scheme == "https":
+        return []
+    if parts.scheme == "http" and _is_loopback_host(parts.hostname):
+        return []
+    return [
+        "server.base_url must be https:// unless it is this machine's loopback "
+        "(http://127.0.0.1, http://localhost): put Caddy or a Cloudflare named tunnel "
+        "in front (docs/DEPLOYMENT.md §5)"
+    ]
+
+
 def deployment_problems(config: AppConfig) -> list[str]:
     """Every precondition `config` fails, as operator-facing sentences (no values)."""
 
-    problems: list[str] = []
+    problems = transport_problems(config)
     oidc = config.security.oidc
     if remotely_exposed(config) and not oidc.restricted and not oidc.allow_open_registration:
         problems.append(
