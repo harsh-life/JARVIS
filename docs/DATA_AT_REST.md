@@ -26,7 +26,7 @@ else.
 | Where | What (classification) | Encrypted at rest? | Key | Retention / deletion | Backup / recovery | Remaining risk |
 |---|---|---|---|---|---|---|
 | SecretStore rows (`secret_references`, ciphertext) | credentials (**secret**) | **yes** — AES-256-GCM | per-store data key wrapped by the external KEK | until deleted/rotated; per-secret rotation implemented | the ciphertext is backed up with the DB; useless without the KEK (by design) | KEK loss = every secret unrecoverable (§4). KEK rotation (re-wrap) is **not implemented** |
-| Relational DB — users, devices, grants, graphs | identity, authorization state (**personal**) | **no** | — (disk/FS permissions; PostgreSQL role) | until deleted; account deletion **not built** | `pg_dump` (F7 not yet written up) | stolen disk/backup reads it |
+| Relational DB — users, devices, grants, graphs | identity, authorization state (**personal**) | **no** | — (disk/FS permissions; PostgreSQL role) | until deleted; account deletion **not built** | `deploy/backup.sh` (`pg_dump`; `docs/DEPLOYMENT.md` §8) | stolen disk/backup reads it |
 | Relational DB — `agent_tasks.response`, inbox items, agent notebooks | user content (**private user data**) | **no** | — | task responses kept; notebooks until cleared/agent deleted | with the DB | stolen disk/backup reads it (BR-T2 row 2 class) |
 | Relational DB — audit events | ids, actions, results, reason codes; **no values** by construction | **no** | — | append-only, no purge | with the DB | metadata leak (who did what when) |
 | Relational DB — usage ledger | costs, counts (**operational**) | **no** | — | append-only | with the DB | low |
@@ -98,13 +98,17 @@ protected by the SecretStore.
   unrecoverable: model keys, OAuth tokens and the OIDC client secret must be
   re-entered (new handles). Nothing else in the DB is lost — it was never
   encrypted. Plan for it: keep two offline copies of the KEK.
-* **Not implemented:** KEK rotation (re-wrapping the data key under a new KEK)
-  and split/escrowed key custody. Rotating a *secret* is implemented
-  (`SecretStore.rotate`).
+* **KEK rotation** (re-sealing every data key under a new KEK) is implemented:
+  `SecretStore.rewrap_kek`, `python -m server.composition.kek_rotate`,
+  `deploy/rotate-kek.sh` (`docs/DEPLOYMENT.md`, "Rotating the KEK"). It is one
+  transaction; a wrong current KEK or a concurrent rotation writes nothing.
+  Backups taken before a rotation still need the old KEK. Rotating a *secret*
+  is `SecretStore.rotate`.
+* **Not implemented:** split/escrowed key custody.
 
 ## 5. Release gate
 
 The real-data gate stays **CLOSED**. Open items this inventory makes explicit:
 memory at rest (OD-MB-4, §3), push token at rest (H-2), no account deletion,
-no KEK rotation, plaintext user content in the relational DB and backups, and
+plaintext user content in the relational DB and backups, and
 the application-level RCE blast radius (`docs/ADR_MULTI_USER_ISOLATION.md`).

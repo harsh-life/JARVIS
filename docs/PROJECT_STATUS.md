@@ -479,7 +479,7 @@ it. SQLite stays for development and does not meet #32.
 | n8n: streamed response bounds, durable idempotency ledger | Implemented and tested (unit + composition-root e2e); **n8n off by default; TEST-ONLY workflows; no external writes** |
 | Remote deployment requires explicit admission policy | Implemented and tested |
 | Memory encryption at rest | **Not implemented** — design only (`docs/DATA_AT_REST.md` §3); sensitive memory prohibited |
-| KEK rotation | **Not implemented** |
+| KEK rotation | Implemented and tested (`rewrap_kek`, `kek_rotate`, `deploy/rotate-kek.sh`; concurrent rotations refused); drilled on a fresh Ubuntu host (`deploy-lifecycle.yml`) |
 | Multi-user isolation under application RCE | **Not implemented** — proposed phased ADR (`docs/ADR_MULTI_USER_ISOLATION.md`); known residual (OD-A1 (a)) |
 
 ## Repository layout
