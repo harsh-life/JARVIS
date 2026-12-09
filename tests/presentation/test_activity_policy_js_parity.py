@@ -109,7 +109,7 @@ def node() -> str:
 def test_python_and_javascript_present_the_same_character(node, seed):
     runs = _runs(seed)
     result = subprocess.run([node, str(TRACE)], input=json.dumps(runs), capture_output=True, text=True,
-                            timeout=60, check=True)
+                            timeout=60, check=True, encoding="utf-8")
     js = json.loads(result.stdout)
     for i, run in enumerate(runs):
         py = _python(run)

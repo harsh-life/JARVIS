@@ -67,7 +67,7 @@ async def n8n(tmp_path):
     await store.init_models()
     ledger = StorageInvocationLedger(store, stale_after=timedelta(minutes=2))
     if LIVE_TOKEN_FILE:
-        token = Path(LIVE_TOKEN_FILE).read_text().strip()
+        token = Path(LIVE_TOKEN_FILE).read_text(encoding="utf-8").strip()
         fake = None
         transport = None
     else:

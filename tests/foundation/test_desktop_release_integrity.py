@@ -52,16 +52,16 @@ def _g(repo: Path, *args: str) -> str:
         ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
         check=True,
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8"
     ).stdout.strip()
 
 
 def _write_versions(repo: Path, version: str) -> None:
     (repo / "desktop" / "src-tauri").mkdir(parents=True, exist_ok=True)
-    (repo / "desktop" / "src-tauri" / "tauri.conf.json").write_text(json.dumps({"version": version}))
-    (repo / "desktop" / "package.json").write_text(json.dumps({"name": "x", "version": version}))
+    (repo / "desktop" / "src-tauri" / "tauri.conf.json").write_text(json.dumps({"version": version}), encoding="utf-8", newline="\n")
+    (repo / "desktop" / "package.json").write_text(json.dumps({"name": "x", "version": version}), encoding="utf-8", newline="\n")
     (repo / "desktop" / "src-tauri" / "Cargo.toml").write_text(
-        f'[package]\nname = "x"\nversion = "{version}"\n\n[dependencies]\nfoo = {{ version = "9.9.9" }}\n'
+        f'[package]\nname = "x"\nversion = "{version}"\n\n[dependencies]\nfoo = {{ version = "9.9.9" }}\n', encoding="utf-8", newline="\n"
     )
 
 
@@ -133,7 +133,7 @@ def test_dispatch_builds_the_tag_commit_not_the_dispatching_branch_head(repo):
     # main moves on after the tag; a manual run started from main must still
     # resolve to the tagged commit.
     _write_versions(repo.work, "0.1.0")
-    (repo.work / "later.txt").write_text("later")
+    (repo.work / "later.txt").write_text("later", encoding="utf-8", newline="\n")
     later = _commit(repo.work, "later work")
     repo.push("main")
     res = repo.resolve("desktop-v0.1.0", event_sha=later)
@@ -154,7 +154,7 @@ def test_push_run_fails_when_the_tag_moved_after_the_push(repo):
     _g(repo.work, "tag", "desktop-v0.1.0")
     repo.push("refs/tags/desktop-v0.1.0")
     pushed = repo.main_sha
-    (repo.work / "x").write_text("x")
+    (repo.work / "x").write_text("x", encoding="utf-8", newline="\n")
     moved_to = _commit(repo.work, "other")
     repo.push("main")
     _g(repo.work, "tag", "-f", "desktop-v0.1.0", moved_to)
@@ -169,7 +169,7 @@ def test_expect_sha_catches_a_tag_moved_during_the_run(repo):
     _g(repo.work, "tag", "desktop-v0.1.0")
     repo.push("refs/tags/desktop-v0.1.0")
     built = repo.resolve("desktop-v0.1.0").sha
-    (repo.work / "x").write_text("x")
+    (repo.work / "x").write_text("x", encoding="utf-8", newline="\n")
     other = _commit(repo.work, "other")
     repo.push("main")
     _g(repo.work, "tag", "-f", "desktop-v0.1.0", other)
@@ -182,7 +182,7 @@ def test_expect_sha_catches_a_tag_moved_during_the_run(repo):
 @needs_git
 def test_tag_on_a_commit_not_on_main_is_refused(repo):
     _g(repo.work, "checkout", "-q", "-b", "side")
-    (repo.work / "side.txt").write_text("unreviewed")
+    (repo.work / "side.txt").write_text("unreviewed", encoding="utf-8", newline="\n")
     side = _commit(repo.work, "unreviewed")
     _g(repo.work, "tag", "desktop-v0.1.0", side)
     repo.push("side", "refs/tags/desktop-v0.1.0")
@@ -321,7 +321,7 @@ def test_a_manual_run_from_main_must_execute_a_commit_that_is_on_main(repo):
     _g(repo.work, "tag", "desktop-v0.1.0")
     repo.push("refs/tags/desktop-v0.1.0")
     _g(repo.work, "checkout", "-q", "-b", "side")
-    (repo.work / "side.txt").write_text("unreviewed tooling")
+    (repo.work / "side.txt").write_text("unreviewed tooling", encoding="utf-8", newline="\n")
     side = _commit(repo.work, "unreviewed")
     repo.push("side")
     with pytest.raises(ri.IntegrityError, match="not on main"):
@@ -370,7 +370,7 @@ def test_the_cli_exits_nonzero_for_a_manual_run_from_a_feature_branch(repo, caps
 @needs_git
 def test_the_real_tree_declares_one_consistent_version():
     versions = ri.declared_versions(ROOT, subprocess.run(
-        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True, encoding="utf-8"
     ).stdout.strip())
     assert len(set(versions.values())) == 1, versions
 
@@ -478,11 +478,11 @@ def test_unsigned_release_says_unsigned_in_title_and_notes(tmp_path, monkeypatch
     assert not asm.any_signed
     assert ri.GATE_STATEMENT in asm.notes and ri.BOUNDARY_STATEMENT in asm.notes
     assert SHA in asm.notes
-    report = (dist / "SIGNING.txt").read_text()
+    report = (dist / "SIGNING.txt").read_text(encoding="utf-8")
     assert "signed=yes" not in report
     assert report.count("signed=no") == 4
     assert set(asm.assets) == {*sum(FILES.values(), []), "SHA256SUMS.txt", "SIGNING.txt"}
-    sums = (dist / "SHA256SUMS.txt").read_text().splitlines()
+    sums = (dist / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
     assert len(sums) == 4 and all(re.match(r"^[0-9a-f]{64}  \S", line) for line in sums)
 
 
@@ -503,9 +503,9 @@ def test_fully_signed_release_still_calls_linux_unsigned(tmp_path, monkeypatch):
 
 def test_builds_from_different_commits_are_refused(tmp_path, monkeypatch):
     dist = _build(tmp_path, monkeypatch)
-    rec = json.loads((dist / "BUILD-Windows.json").read_text())
+    rec = json.loads((dist / "BUILD-Windows.json").read_text(encoding="utf-8"))
     rec["commit"] = OTHER_SHA
-    (dist / "BUILD-Windows.json").write_text(json.dumps(rec))
+    (dist / "BUILD-Windows.json").write_text(json.dumps(rec), encoding="utf-8", newline="\n")
     with pytest.raises(ri.IntegrityError, match="built from b+, not a+"):
         ri.assemble(dist=dist, tag=TAG, sha=SHA)
 
@@ -545,9 +545,9 @@ def test_a_missing_platform_is_refused(tmp_path, monkeypatch):
 
 def test_a_record_cannot_claim_a_signed_linux_package(tmp_path, monkeypatch):
     dist = _build(tmp_path, monkeypatch)
-    rec = json.loads((dist / "BUILD-Linux.json").read_text())
+    rec = json.loads((dist / "BUILD-Linux.json").read_text(encoding="utf-8"))
     rec["artifacts"][0]["signing"]["signed"] = True
-    (dist / "BUILD-Linux.json").write_text(json.dumps(rec))
+    (dist / "BUILD-Linux.json").write_text(json.dumps(rec), encoding="utf-8", newline="\n")
     with pytest.raises(ri.IntegrityError, match="never signed"):
         ri.assemble(dist=dist, tag=TAG, sha=SHA)
 
@@ -594,7 +594,7 @@ def test_inspect_refuses_unexpected_artifact_names(tmp_path, monkeypatch, name):
 
 @pytest.fixture(scope="module")
 def wf() -> dict:
-    data = yaml.safe_load(WORKFLOW.read_text())
+    data = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     data["on"] = data.pop(True, data.get("on"))  # YAML 1.1 reads `on:` as True
     return data
 
@@ -668,7 +668,7 @@ def test_the_release_notes_keep_the_gate_and_the_boundary():
     # The gate text in the notes is the project's own (README, CLAUDE.md).
     assert "Real user data is not cleared" in ri.GATE_STATEMENT
     assert "never approves, confirms or runs anything" in ri.BOUNDARY_STATEMENT
-    status = (ROOT / "docs" / "PROJECT_STATUS.md").read_text()
+    status = (ROOT / "docs" / "PROJECT_STATUS.md").read_text(encoding="utf-8")
     assert "Before putting real data anywhere near this" in status
 
 
@@ -731,7 +731,7 @@ def test_the_guard_script_itself_accepts_only_main_and_release_tags(wf, event, r
         ["bash", "-c", _guard_script(wf)],
         env={"PATH": "/usr/bin:/bin", "EVENT": event, "REF": ref},
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8"
     )
     assert (proc.returncode == 0) is ok, proc.stdout + proc.stderr
     if not ok:
@@ -795,6 +795,6 @@ def test_signing_secrets_are_referenced_only_by_the_build_job(wf):
 
 
 def test_the_workflow_never_runs_on_pull_request_events_or_other_triggers(wf):
-    text = WORKFLOW.read_text()
+    text = WORKFLOW.read_text(encoding="utf-8")
     assert "pull_request" not in yaml.safe_dump(wf["on"])
     assert "secrets: inherit" not in text

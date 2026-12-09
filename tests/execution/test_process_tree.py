@@ -43,7 +43,7 @@ def alive(pid: int) -> bool:
 
     if LINUX:
         try:
-            with open(f"/proc/{pid}/stat") as handle:
+            with open(f"/proc/{pid}/stat", encoding="utf-8") as handle:
                 return handle.read().rsplit(")", 1)[1].split()[0] != "Z"
         except (OSError, IndexError):
             return False
@@ -53,7 +53,7 @@ def alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
-    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, encoding="utf-8").stdout.strip()
     return bool(out) and not out.startswith("Z")
 
 
@@ -73,8 +73,8 @@ def pids(text: str) -> list[int]:
 async def wait_for_file(path: Path, seconds: float = 5.0) -> str:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
-        if path.exists() and path.read_text().strip():
-            return path.read_text().strip()
+        if path.exists() and path.read_text(encoding="utf-8").strip():
+            return path.read_text(encoding="utf-8").strip()
         await asyncio.sleep(0.02)
     raise AssertionError(f"{path} never appeared — test setup is broken")
 
@@ -111,7 +111,7 @@ async def test_a_child_holding_the_output_pipes_does_not_stall_the_call(tmp_path
                           timeout=8)
     assert time.monotonic() - started < 5
     assert result.content.strip() == "parent-done" and result.metadata["timed_out"] is False
-    assert await eventually_dead(int(marker.read_text()))
+    assert await eventually_dead(int(marker.read_text(encoding="utf-8")))
 
 
 async def test_a_child_with_closed_output_is_still_ended(tmp_path):
@@ -128,7 +128,7 @@ async def test_a_descendant_that_ignores_sigterm_is_killed(tmp_path):
         ["sh", "-c", f"(trap '' TERM; exec sleep 30) & echo $! > {marker}; wait"],
         cwd=str(tmp_path), timeout=3.0)
     assert result.metadata["timed_out"] is True
-    assert await eventually_dead(int(marker.read_text()), 1.0), "SIGTERM-ignoring descendant survived"
+    assert await eventually_dead(int(marker.read_text(encoding="utf-8")), 1.0), "SIGTERM-ignoring descendant survived"
 
 
 async def test_timeout_ends_every_descendant(tmp_path):
@@ -138,7 +138,7 @@ async def test_timeout_ends_every_descendant(tmp_path):
         ["sh", "-c", f"sleep 30 & a=$!; (sleep 30 & echo $! >> {marker}; wait) & echo $a >> {marker}; wait"],
         cwd=str(tmp_path), timeout=3.0)
     assert result.metadata["timed_out"] is True and result.metadata["exit_code"] == -1
-    for pid in pids(marker.read_text()):
+    for pid in pids(marker.read_text(encoding="utf-8")):
         assert await eventually_dead(pid, 1.0)
 
 
@@ -167,7 +167,7 @@ async def test_an_exception_mid_run_still_ends_the_tree(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         await ex.run(["sh", "-c", f"sleep 30 & echo $! > {marker}; wait"], cwd=str(tmp_path), timeout=10)
     monkeypatch.setattr(ConstrainedProcessExecutor, "_communicate_bounded", original)
-    assert not alive(int(marker.read_text()))
+    assert not alive(int(marker.read_text(encoding="utf-8")))
 
 
 async def test_repeated_runs_leave_no_orphans(tmp_path):
@@ -187,7 +187,7 @@ async def test_repeated_runs_leave_no_orphans(tmp_path):
 def test_no_preexec_fn_anywhere_in_the_server():
     offenders = []
     for path in (REPO / "server").rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text())):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.keyword) and node.arg == "preexec_fn":
                 offenders.append(path.relative_to(REPO).as_posix())
     assert offenders == []
@@ -289,7 +289,7 @@ def test_a_limit_above_the_hard_ceiling_is_lowered_never_raised():
         pytest.skip("no finite hard limit to compare against")
     code = (f"import sys; sys.path.insert(0, {str(LAUNCHER_PATH.parent)!r}); import launcher, resource; "
             f"print(launcher.apply_rlimits({{'nofile': {hard * 4}}}, ['nofile']), resource.getrlimit(resource.RLIMIT_NOFILE))")
-    out = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True, encoding="utf-8").stdout
     assert f"({hard}, {hard})" in out and "enforced" in out
 
 

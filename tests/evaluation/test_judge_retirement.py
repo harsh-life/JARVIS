@@ -111,8 +111,8 @@ def test_no_server_code_writes_the_inert_judge_tables():
         rel = path.relative_to(REPO).as_posix()
         if "/migrations/" in rel:
             continue  # history: migrations create the tables
-        names = {n.id for n in ast.walk(ast.parse(path.read_text())) if isinstance(n, ast.Name)}
-        names |= {n.attr for n in ast.walk(ast.parse(path.read_text())) if isinstance(n, ast.Attribute)}
+        names = {n.id for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(n, ast.Name)}
+        names |= {n.attr for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(n, ast.Attribute)}
         hit = names & _INERT
         if hit and rel not in _ALLOWED:
             offenders[rel] = hit
@@ -121,11 +121,11 @@ def test_no_server_code_writes_the_inert_judge_tables():
     for rel in _ALLOWED:
         if rel == "server/storage/models.py":
             continue
-        tree = ast.parse((REPO / rel).read_text())
+        tree = ast.parse((REPO / rel).read_text(encoding="utf-8"))
         constructed = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
                        and isinstance(n.func, ast.Name) and n.func.id in _INERT]
         assert constructed == [], rel
-    service = (REPO / "server/agents/service.py").read_text()
+    service = (REPO / "server/agents/service.py").read_text(encoding="utf-8")
     assert "delete(ImprovementCandidateRow)" in service
     assert service.count("ImprovementCandidateRow") == 4  # import, delete, its two where-clauses
 
@@ -169,7 +169,7 @@ async def test_no_evaluation_worker_exists_when_disabled(make_harness):
 def test_evaluation_wiring_resolves_no_secret_and_calls_no_model():
     for rel in ("server/composition/evaluation.py", *[p.relative_to(REPO).as_posix()
                                                        for p in (REPO / "server/evaluation").glob("*.py")]):
-        tree = ast.parse((REPO / rel).read_text())
+        tree = ast.parse((REPO / rel).read_text(encoding="utf-8"))
         imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
         imported |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
         assert not [m for m in imported if m.startswith(("server.secrets", "server.models", "server.modeltools",
