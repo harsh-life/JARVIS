@@ -170,6 +170,15 @@ The public surface is exactly: `/api/*` (including the device WebSocket),
 `/ui` (the web client, M3), `/app/login` (the App Link login return) and
 `/.well-known/assetlinks.json`. Everything else is 404 at the edge.
 
+The edge throttle is per address. Behind it, the server bounds the one public
+endpoint that stores something: each `/api/v1/auth/oidc/start` keeps a
+login-state row, rows more than an hour past expiry are deleted as logins
+start, and above `security.rate_limits.oidc_pending_login_states` (default
+1000) unexpired, unused rows a start is `429 rate_limited`, logged as a
+warning (`hypermind.auth.login`), with nothing stored or audited. Reaching it
+means many addresses are starting logins at once; raise it only if that is real
+traffic.
+
 ### 5.1 Caddy (a host with a public address)
 
 `deploy/Caddyfile`: automatic HTTPS, HSTS, a 16 MB request cap (image input

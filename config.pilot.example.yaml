@@ -195,6 +195,7 @@ security:
     per_user_concurrent_tasks: 2
     global_concurrent_tasks: 8
     scheduler_creations_per_hour: 20
+    oidc_pending_login_states: 1000
   budgets:                             # P15 — your numbers; both must be > 0 (OD-PILOT-2)
     per_user_daily_cost_limit: 1.0
     global_daily_cost_limit: 5.0

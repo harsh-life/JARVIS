@@ -25,7 +25,7 @@ else.
 
 | Where | What (classification) | Encrypted at rest? | Key | Retention / deletion | Backup / recovery | Remaining risk |
 |---|---|---|---|---|---|---|
-| SecretStore rows (`secret_references`, ciphertext) | credentials (**secret**) | **yes** — AES-256-GCM | per-store data key wrapped by the external KEK | until deleted/rotated; per-secret rotation implemented | the ciphertext is backed up with the DB; useless without the KEK (by design) | KEK loss = every secret unrecoverable (§4). KEK rotation (re-wrap) is **not implemented** |
+| SecretStore rows (`secret_references`, ciphertext) | credentials (**secret**) | **yes** — AES-256-GCM | per-store data key wrapped by the external KEK | until deleted/rotated; per-secret rotation implemented | the ciphertext is backed up with the DB; useless without the KEK (by design) | KEK loss = every secret unrecoverable (§4). KEK rotation (re-wrap) is implemented (§4: `SecretStore.rewrap_kek`, `deploy/rotate-kek.sh`) |
 | Relational DB — users, devices, grants, graphs | identity, authorization state (**personal**) | **no** | — (disk/FS permissions; PostgreSQL role) | until deleted; account deletion **not built** | `deploy/backup.sh` (`pg_dump`; `docs/DEPLOYMENT.md` §8) | stolen disk/backup reads it |
 | Relational DB — `agent_tasks.response`, inbox items, agent notebooks | user content (**private user data**) | **no** | — | task responses kept; notebooks until cleared/agent deleted | with the DB | stolen disk/backup reads it (BR-T2 row 2 class) |
 | Relational DB — audit events | ids, actions, results, reason codes; **no values** by construction | **no** | — | append-only, no purge | with the DB | metadata leak (who did what when) |

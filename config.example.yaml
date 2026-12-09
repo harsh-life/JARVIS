@@ -285,6 +285,7 @@ security:
     per_user_concurrent_tasks: 2
     global_concurrent_tasks: 8
     scheduler_creations_per_hour: 20     # reminder creations per user (docs/22 §4)
+    oidc_pending_login_states: 1000      # in-flight logins at once; 429 above it (edge throttles per address)
   budgets:
     per_user_daily_cost_limit: 0.0
     global_daily_cost_limit: 0.0

@@ -47,6 +47,17 @@ class InvalidLoginState(AuthError):
     """
 
 
+class LoginCapacityReached(AuthError):
+    """Too many logins are in flight (`security.rate_limits.oidc_pending_login_states`).
+
+    `/auth/oidc/start` is public, and every call stores a login-state row; this
+    is the in-app ceiling on how many unexpired, unused rows can exist at once,
+    behind the per-address throttle at the edge (`deploy/Caddyfile`). Nothing
+    was stored; rendered as `429 rate_limited`."""
+
+    client_message = "too many sign-ins are in progress; try again shortly"
+
+
 class LoginNotAdmitted(AuthError):
     """A valid login from an account outside the server's sign-in allow-list
     (OD-PILOT-5: the pilot is invite-only). Refused before any user row is

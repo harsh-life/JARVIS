@@ -815,7 +815,8 @@ class OIDCConfig(StrictModel):
 
 class RateLimitsConfig(StrictModel):
     """13 §2. The per-minute rates apply to metered calls (model calls and tool
-    executions) and are evaluated against the usage ledger."""
+    executions) and are evaluated against the usage ledger. Logins are not
+    metered calls: `oidc_pending_login_states` bounds them instead."""
 
     per_user_requests_per_minute: int = Field(default=60, gt=0)
     per_device_requests_per_minute: int = Field(default=60, gt=0)
@@ -826,6 +827,11 @@ class RateLimitsConfig(StrictModel):
     # docs/22 §4: reminder creations per user per rolling hour, over the jobs
     # table itself (API and agent path alike). Breach → `429` (FAIL-010).
     scheduler_creations_per_hour: int = Field(default=20, gt=0)
+    # `/auth/oidc/start` is public and stores one login-state row per call. This
+    # is the in-app ceiling on unexpired, unused rows at once (`429` above it),
+    # behind the per-address throttle at the edge (deploy/Caddyfile, or the
+    # Cloudflare rule in docs/DEPLOYMENT.md §5.2). Expired rows are pruned.
+    oidc_pending_login_states: int = Field(default=1000, gt=0)
 
 
 class BudgetsConfig(StrictModel):

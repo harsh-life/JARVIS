@@ -20,10 +20,11 @@ then rejects the login (AUTH-T1).
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.auth.bootstrap import issue_bootstrap_token
@@ -32,6 +33,7 @@ from server.auth.desktop_handoff import DESKTOP_HANDOFF_TTL, issue_desktop_hando
 from server.auth.errors import (
     AuthError,
     InvalidLoginState,
+    LoginCapacityReached,
     LoginNotAdmitted,
     OIDCClientRejected,
     OIDCClientSecretUnavailable,
@@ -52,6 +54,18 @@ from shared.schemas.enums import AuditActor, AuditResult
 # Long enough for a human to complete Google's consent screen, short enough that
 # an abandoned login is not a standing CSRF window.
 LOGIN_STATE_TTL = timedelta(minutes=10)
+
+# How long a login state is kept *after* it expires, so a late callback still
+# fails as "expired"/"replayed" in the audit trail rather than "unknown". After
+# that it is deleted the next time a login starts: `/auth/oidc/start` is public,
+# and without pruning every call would leave a row behind for good.
+LOGIN_STATE_RETENTION = timedelta(hours=1)
+
+# `security.rate_limits.oidc_pending_login_states`' default: the most unexpired,
+# unused login states that may exist at once (see `OIDCLoginFlow.start`).
+MAX_PENDING_LOGIN_STATES = 1000
+
+logger = logging.getLogger("hypermind.auth.login")
 
 
 def _utcnow() -> datetime:
@@ -132,8 +146,12 @@ class OIDCLoginFlow:
         state_ttl: timedelta = LOGIN_STATE_TTL,
         admission: Admission | None = None,
         client_secret: ClientSecretSource | None = None,
+        max_pending_states: int = MAX_PENDING_LOGIN_STATES,
     ) -> None:
+        if max_pending_states <= 0:
+            raise ValueError("max_pending_states must be positive")
         self._provider = provider
+        self._max_pending_states = max_pending_states
         self._redirect_uri = redirect_uri
         self._repo = repository or AuthRepository()
         self._state_ttl = state_ttl
@@ -181,7 +199,36 @@ class OIDCLoginFlow:
         All three values come from the same CSPRNG the rest of the branch uses.
         The verifier is stored server-side and **never** sent to the client, so
         the client cannot complete an exchange it did not start.
+
+        The endpoint is public, so the table is kept bounded here rather than
+        trusted to the edge throttle alone: states more than
+        `LOGIN_STATE_RETENTION` past expiry are deleted, and once
+        `max_pending_states` unexpired, unused states exist the call is refused
+        (`LoginCapacityReached`, `429`) **before** anything is stored or
+        audited. The ceiling is a count, then an insert — concurrent starts can
+        overshoot it by the number in flight, which a backstop tolerates.
         """
+
+        now = _utcnow()
+        await session.execute(
+            delete(OIDCLoginState).where(OIDCLoginState.expires_at < now - LOGIN_STATE_RETENTION)
+        )
+        pending = (
+            await session.execute(
+                select(func.count())
+                .select_from(OIDCLoginState)
+                .where(OIDCLoginState.expires_at > now, OIDCLoginState.used_at.is_(None))
+            )
+        ).scalar_one()
+        if pending >= self._max_pending_states:
+            # A log line, not an AuditEvent: an audit row per refusal would
+            # rebuild the very growth this ceiling exists to stop.
+            logger.warning(
+                "oidc login start refused: %d pending login states (ceiling %d)",
+                pending,
+                self._max_pending_states,
+            )
+            raise LoginCapacityReached("pending_login_states")
 
         state = generate_token()
         nonce = generate_token()
