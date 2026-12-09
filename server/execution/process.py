@@ -56,6 +56,7 @@ import contextlib
 import dataclasses
 import errno
 import hashlib
+import importlib.util
 import json
 import logging
 import os
@@ -74,6 +75,30 @@ from server.execution.break_glass import BreakGlassClaim, BreakGlassLookup, Invo
 from shared.schemas.execution import ExecutionError, ExecutionErrorCode, ExecutionResult
 
 logger = logging.getLogger("hypermind.execution.process")
+
+
+def posix_process_controls_missing() -> str | None:
+    """What this host lacks of the POSIX process controls every child relies
+    on, or None on a POSIX host.
+
+    A child is spawned (no `preexec_fn`) as `launcher.py` in its own session,
+    with its spec and status pipes passed by descriptor (`pass_fds`); the
+    launcher applies the rlimits (`resource`) and, when confined, Landlock and
+    seccomp, then execs the target. The tree is ended through its process
+    group/session. Windows has none of these: no `pass_fds`/`start_new_session`,
+    no `resource`, no process groups. `run` refuses on such a host before
+    anything is claimed or spawned, so a child never runs without the limits
+    this module promises, and the break-glass path is no exception.
+    """
+
+    missing = []
+    if os.name != "posix":
+        missing.append("POSIX spawn with pass_fds and start_new_session")
+    if importlib.util.find_spec("resource") is None:
+        missing.append("rlimits (the resource module, used by the launcher)")
+    if not (hasattr(os, "killpg") and hasattr(os, "getpgid")):
+        missing.append("process groups (os.killpg)")
+    return ", ".join(missing) or None
 
 # A from-scratch environment — never the host's. PATH is the minimum needed
 # for a plain executable lookup-free `argv[0]` (we always pass an absolute
@@ -362,6 +387,15 @@ class ConstrainedProcessExecutor:
             # request to fall back silently.
             raise ExecutionError(ExecutionErrorCode.INVALID_ARGUMENTS, "timeout must be positive")
         effective_timeout = min(requested, self._max_timeout)
+
+        # Before any claim: a host that cannot apply this module's limits runs
+        # nothing — confined or break-glass — and spends no break-glass invocation.
+        missing = posix_process_controls_missing()
+        if missing is not None:
+            raise ExecutionError(
+                ExecutionErrorCode.PLATFORM_UNSUPPORTED,
+                f"process execution needs POSIX process controls this host lacks ({missing}); nothing was run",
+            )
 
         plan: confinement.ConfinementPlan | None = None
         broken = self._claim_break_glass(cleaned_argv[0], task_id, user_id)

@@ -21,6 +21,7 @@ from server.graph.authorization import AccessRequest
 from shared.schemas.authorization import DenialSurface, Operation, Principal, ResourceType
 from shared.schemas.enums import CapabilityScopeType, PermissionDecisionValue
 from tests.security_core.helpers import code_only
+from tests.support import lint_imports_script, utf8_child_env
 
 pytestmark = pytest.mark.asyncio
 
@@ -229,8 +230,7 @@ async def test_an_unexpected_error_rolls_back_the_business_transaction(api, monk
 
 
 def _lint_imports_cmd() -> list[str]:
-    script = Path(sys.executable).parent / "lint-imports"
-    assert script.exists(), f"lint-imports console script not found at {script}"
+    script = lint_imports_script()
     return [str(script)]
 
 
@@ -246,7 +246,7 @@ async def test_repo_t1_t4_t6_the_boundary_contracts_all_hold():
         [*_lint_imports_cmd(), "--config", "pyproject.toml"],
         cwd=REPO_ROOT,
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", env=utf8_child_env()
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -288,7 +288,7 @@ async def test_repo_t7_the_boundary_check_actually_runs_in_ci():
     assert workflows, "no CI workflow exists, so no boundary contract is enforced (16 §6)"
 
     def steps_of(path):
-        parsed = yaml.safe_load(path.read_text())
+        parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
         for job in (parsed.get("jobs") or {}).values():
             yield from (job.get("steps") or [])
 
@@ -305,7 +305,7 @@ async def test_repo_t7_the_boundary_check_actually_runs_in_ci():
     # And it must trigger on pull requests, or a violation reaches main unchecked.
     triggers = set()
     for path in workflows:
-        parsed = yaml.safe_load(path.read_text())
+        parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
         # PyYAML parses the bare key `on:` as the boolean True.
         raw = parsed.get("on", parsed.get(True)) or {}
         triggers.update(raw if isinstance(raw, (dict, list)) else [raw])
@@ -349,7 +349,7 @@ async def test_no_module_outside_the_engine_reimplements_the_read_predicate():
         mentions_graph_visibility = "Visibility.GRAPH" in code
         mentions_owner_comparison = re.search(r"owner_user_id\s*==", code) is not None
         if mentions_graph_visibility and mentions_owner_comparison:
-            offenders.append(str(path))
+            offenders.append(path.as_posix())
 
     assert offenders == [], offenders
 
@@ -364,9 +364,9 @@ async def test_the_engine_is_the_only_producer_of_a_permission_decision():
     """
 
     writers = [
-        str(path)
+        path.as_posix()
         for path in sorted(Path("server").rglob("*.py"))
-        if "record_permission_decision" in path.read_text()
+        if "record_permission_decision" in path.read_text(encoding="utf-8")
     ]
     assert writers == ["server/graph/authorization.py", "server/security/audit.py"], writers
 

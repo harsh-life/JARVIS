@@ -8,10 +8,14 @@ could be mistaken for a production value.
 
 from __future__ import annotations
 
+import os
+import shutil
+import sys
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Mapping
 
 import jwt
 import pytest
@@ -20,7 +24,9 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from server.config.schema import AppConfig
 from server.execution import confinement
 from server.execution.break_glass import BreakGlassClaim
-from server.execution.process import ConstrainedProcessExecutor
+from server.execution.process import ConstrainedProcessExecutor, posix_process_controls_missing
+from server.fs.paths import descriptor_containment_missing
+from server.net.listen import unix_listener_missing
 from server.secrets.kek import generate_kek_value
 
 if TYPE_CHECKING:
@@ -47,6 +53,70 @@ NO_LANDLOCK_REASON = (
     "its refusal is asserted by the fail-closed tests (OD-BG-2: no global unconfined mode)"
 )
 requires_landlock = pytest.mark.skipif(not HAS_LANDLOCK, reason=NO_LANDLOCK_REASON)
+
+# ── hosts without the POSIX facilities the execution layer is built on ──────
+#
+# Linux is the server host; Windows is a development/test/client environment
+# only. On a host missing one of these facilities, the production code refuses
+# the operation (PLATFORM_UNSUPPORTED / UnixSocketsUnavailable / ContainerError)
+# instead of running it with weaker guarantees, and that refusal is asserted by
+# tests/execution/test_platform_support.py, which runs everywhere. The tests
+# below exercise the facility itself, so on such a host they are skipped with
+# exactly what is missing.
+POSIX_PROCESS_MISSING = posix_process_controls_missing()
+requires_posix_process_controls = pytest.mark.skipif(
+    POSIX_PROCESS_MISSING is not None,
+    reason=f"needs POSIX process controls ({POSIX_PROCESS_MISSING}); process execution refuses with "
+           "platform_unsupported on this host (asserted in test_platform_support.py)",
+)
+UNIX_LISTENER_MISSING = unix_listener_missing()
+requires_unix_listener = pytest.mark.skipif(
+    UNIX_LISTENER_MISSING is not None,
+    reason=f"needs Unix-domain sockets ({UNIX_LISTENER_MISSING}); the egress proxy and unix: listeners "
+           "refuse to start on this host (asserted in test_platform_support.py)",
+)
+requires_posix_host = pytest.mark.skipif(
+    os.name != "posix",
+    reason="exercises the rootless-Podman container engine with POSIX semantics (shell-script fakes, "
+           "absolute POSIX paths, 0o700 modes, uid/gid); ContainerEngine refuses a non-POSIX host "
+           "(asserted in test_platform_support.py)",
+)
+
+
+# ── subprocesses: the same bytes on every host ──────────────────────────────
+
+
+def utf8_child_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
+    """`base` (default: this process's environment) with the child's Python
+    stdio set to UTF-8, for a parent that decodes its output with
+    `encoding="utf-8"`. Without it, a Windows child writes cp1252 and the
+    parent's default decoder (also cp1252) fails on a byte cp1252 leaves
+    undefined: `subprocess.run(text=True)` then returns `stdout=None`.
+    Only stdio is set (PYTHONIOENCODING), never PYTHONUTF8, so the file-I/O
+    defaults the encoding guard checks are not masked."""
+
+    env = dict(os.environ if base is None else base)
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
+def lint_imports_script() -> Path:
+    """The `lint-imports` console script installed next to this interpreter —
+    not whichever one PATH finds — with the platform's executable suffix
+    (`lint-imports.exe` on Windows; shutil.which applies PATHEXT)."""
+
+    scripts = Path(sys.executable).parent
+    found = shutil.which("lint-imports", path=str(scripts))
+    assert found is not None, f"lint-imports console script not found in {scripts}"
+    return Path(found)
+
+
+DESCRIPTOR_CONTAINMENT_MISSING = descriptor_containment_missing()
+requires_descriptor_containment = pytest.mark.skipif(
+    DESCRIPTOR_CONTAINMENT_MISSING is not None,
+    reason=f"needs descriptor-relative containment ({DESCRIPTOR_CONTAINMENT_MISSING}); the filesystem "
+           "sandbox refuses every operation on this host (asserted in test_platform_support.py)",
+)
 
 DISPOSABLE_TASK_ID = uuid.UUID("00000000-0000-4000-8000-00000000d15b")
 DISPOSABLE_USER_ID = uuid.UUID("00000000-0000-4000-8000-00000000d15c")

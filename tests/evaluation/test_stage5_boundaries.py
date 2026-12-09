@@ -14,6 +14,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from tests.support import lint_imports_script, utf8_child_env
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -29,9 +30,9 @@ CONTRACTS = (JUDGE, RUNTIME, JUDGE_IO, NO_MODEL, DASHBOARD, DASHBOARD_SECRETS, S
 
 
 def _lint(config: Path, cwd: Path) -> subprocess.CompletedProcess:
-    script = Path(sys.executable).parent / "lint-imports"
+    script = lint_imports_script()
     return subprocess.run([str(script), "--config", str(config), "--no-cache"], cwd=cwd,
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, encoding="utf-8", env=utf8_child_env())
 
 
 def test_every_stage5_contract_is_declared_and_kept():
@@ -40,7 +41,7 @@ def test_every_stage5_contract_is_declared_and_kept():
     flat = re.sub(r"\s+", " ", result.stdout)
     for name in CONTRACTS:
         assert re.search(re.escape(name) + r" ?KEPT", flat), name
-    contracts = tomllib.loads((REPO / "pyproject.toml").read_text())["tool"]["importlinter"]["contracts"]
+    contracts = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["importlinter"]["contracts"]
     superuser = next(c for c in contracts if c["name"] == SUPERUSER)
     for module in ("server.gateway.console_port", "server.gateway.routers.admin",
                    "server.composition.evaluation", "server.composition.console"):
@@ -74,34 +75,34 @@ def _fixture(tmp_path: Path, violation: tuple[str, str]) -> Path:
     root = tmp_path / "fixture"
     for pkg in _PACKAGES:
         (root / pkg).mkdir(parents=True, exist_ok=True)
-        (root / pkg / "__init__.py").write_text("")
+        (root / pkg / "__init__.py").write_text("", encoding="utf-8", newline="\n")
     for module in _MODULES:
-        (root / module).write_text("")
-    (root / "server/security/audit.py").write_text("import server.secrets.audit_port\n")
-    (root / "server/models/provider.py").write_text("import httpx\n")
+        (root / module).write_text("", encoding="utf-8", newline="\n")
+    (root / "server/security/audit.py").write_text("import server.secrets.audit_port\n", encoding="utf-8", newline="\n")
+    (root / "server/models/provider.py").write_text("import httpx\n", encoding="utf-8", newline="\n")
     (root / "httpx").mkdir(parents=True, exist_ok=True)
-    (root / "httpx" / "__init__.py").write_text("")
+    (root / "httpx" / "__init__.py").write_text("", encoding="utf-8", newline="\n")
     # What the real packages legitimately import, so a clean fixture is clean.
     (root / "server/evaluation/ok.py").write_text(
         "import server.security.secret_patterns\n"
-        "import server.config.schema\nimport shared.schemas.evaluation\n"
+        "import server.config.schema\nimport shared.schemas.evaluation\n", encoding="utf-8", newline="\n"
     )
     (root / "server/dashboard/ok.py").write_text(
         "import server.storage.models\nimport server.config.schema\nimport shared.schemas.evaluation\n"
-        "import server.security.secret_patterns\n"
+        "import server.security.secret_patterns\n", encoding="utf-8", newline="\n"
     )
     source, target = violation
     path = root / source
-    path.write_text(path.read_text() + f"import {target}\n" if path.exists() else f"import {target}\n")
+    path.write_text(path.read_text(encoding="utf-8") + f"import {target}\n" if path.exists() else f"import {target}\n", encoding="utf-8", newline="\n")
 
-    contracts = tomllib.loads((REPO / "pyproject.toml").read_text())["tool"]["importlinter"]["contracts"]
+    contracts = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["importlinter"]["contracts"]
     lines = ["[tool.importlinter]", 'root_packages = ["server", "shared", "httpx"]', "include_external_packages = true", ""]
     for contract in (c for c in contracts if c["name"] in CONTRACTS):
         lines.append("[[tool.importlinter.contracts]]")
         for key, value in contract.items():
             lines.append(f"{key} = {value!r}".replace("'", '"').replace("True", "true").replace("False", "false"))
         lines.append("")
-    (root / "fixture.toml").write_text("\n".join(lines))
+    (root / "fixture.toml").write_text("\n".join(lines), encoding="utf-8", newline="\n")
     return root
 
 

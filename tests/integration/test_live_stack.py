@@ -37,7 +37,7 @@ LIVE_AGENT = {"agent": {"provider": "ollama", "model": MODEL, "endpoint": "http:
 def record(name: str, payload: dict) -> None:
     if EVIDENCE:
         Path(EVIDENCE).mkdir(parents=True, exist_ok=True)
-        (Path(EVIDENCE) / f"{name}.json").write_text(json.dumps(payload, indent=2, default=str))
+        (Path(EVIDENCE) / f"{name}.json").write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8", newline="\n")
 
 
 async def model_usage(h) -> list[UsageEvent]:
@@ -135,7 +135,7 @@ async def test_live_memory_is_hydrated_isolated_and_survives_a_restart(make_harn
             f"facts = asyncio.run(p.list_facts(owner_user_id=uuid.UUID({str(alice.user_id)!r}), readable_graph_ids=frozenset(), limit=50))\n"
             "print('\\n'.join(f.content for f in facts))\n"
         )],
-        capture_output=True, text=True, cwd=Path(__file__).resolve().parents[2], timeout=300,
+        capture_output=True, text=True, cwd=Path(__file__).resolve().parents[2], timeout=300, encoding="utf-8"
     )
     record("live-memory", {
         "store_status": stored.status_code, "stored_visibility": stored.json().get("visibility"),

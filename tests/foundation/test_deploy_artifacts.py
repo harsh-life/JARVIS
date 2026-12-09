@@ -76,7 +76,7 @@ def test_the_pilot_store_is_postgres_with_no_password(pilot):
 
 
 def test_the_pilot_config_holds_references_not_secrets():
-    raw = yaml.safe_load(PILOT.read_text())
+    raw = yaml.safe_load(PILOT.read_text(encoding="utf-8"))
     assert raw["agent"]["secret_ref"].startswith("env:")
     assert raw["secrets"]["kek_source"] == "env:HYPERMIND_KEK"
 
@@ -99,7 +99,7 @@ def _directives(text: str) -> list[tuple[str, str]]:
 
 
 def test_the_unit_runs_unprivileged_owner_only_and_restarts():
-    directives = _directives((DEPLOY / "jarvis.service").read_text())
+    directives = _directives((DEPLOY / "jarvis.service").read_text(encoding="utf-8"))
     values = dict(directives)
     assert values["User"] == values["Group"] == "jarvis"
     assert values["UMask"] == "0077"
@@ -111,7 +111,7 @@ def test_the_unit_runs_unprivileged_owner_only_and_restarts():
 
 
 def test_the_unit_holds_no_secret_and_takes_the_kek_as_a_credential():
-    text = (DEPLOY / "jarvis.service").read_text()
+    text = (DEPLOY / "jarvis.service").read_text(encoding="utf-8")
     directives = _directives(text)
     credentials = [v for k, v in directives if k == "LoadCredential"]
     assert "kek:/etc/jarvis/credentials/kek" in credentials
@@ -122,7 +122,7 @@ def test_the_unit_holds_no_secret_and_takes_the_kek_as_a_credential():
 
 
 def test_the_start_script_binds_loopback_and_logs_no_request_lines():
-    text = (DEPLOY / "jarvis-start.sh").read_text()
+    text = (DEPLOY / "jarvis-start.sh").read_text(encoding="utf-8")
     assert '"$CREDENTIALS_DIRECTORY/kek"' in text
     assert "--host 127.0.0.1" in text
     assert "--forwarded-allow-ips=127.0.0.1" in text
@@ -146,7 +146,7 @@ def test_the_scripts_parse(shell, script):
 # ── F2: the bootstrap never replaces what exists ───────────────────────────
 
 def test_the_bootstrap_creates_the_kek_and_config_only_when_absent():
-    text = (DEPLOY / "bootstrap.sh").read_text()
+    text = (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8")
     assert 'if [ ! -s "$CRED_DIR/kek" ]; then' in text
     assert 'if [ ! -f "$CONFIG" ]; then' in text
     assert 'if [ "$WITH_SUPERUSER" -eq 1 ] && [ ! -s "$CRED_DIR/superuser_token" ]; then' in text
@@ -155,7 +155,7 @@ def test_the_bootstrap_creates_the_kek_and_config_only_when_absent():
 
 
 def test_the_bootstrap_never_puts_the_kek_on_a_command_line():
-    for line in (DEPLOY / "bootstrap.sh").read_text().splitlines():
+    for line in (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8").splitlines():
         if "as_jarvis" in line and "KEK" in line:
             assert "export HYPERMIND_KEK" in line, line
 
@@ -164,7 +164,7 @@ def test_the_bootstrap_checks_every_prerequisite_before_changing_the_host():
     # A fresh Debian/Ubuntu host lacks git and python3-venv, and Ubuntu 22.04's
     # python3 is 3.10: the baseline bootstrap created the user and directories
     # and then died. The preflight must come before the first change.
-    text = (DEPLOY / "bootstrap.sh").read_text()
+    text = (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8")
     preflight = text.index("# 0. Preflight")
     assert preflight < text.index("useradd") and preflight < text.index("install -d")
     assert "sys.version_info < (3, 11)" in text and "import sys, venv, ensurepip" in text
@@ -173,7 +173,7 @@ def test_the_bootstrap_checks_every_prerequisite_before_changing_the_host():
 
 
 def test_the_bootstrap_shows_the_kek_only_on_a_terminal():
-    text = (DEPLOY / "bootstrap.sh").read_text()
+    text = (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8")
     block = text[text.index("# 5. The KEK"):text.index("# 5b.")]
     shown = block.index('"$(cat "$CRED_DIR/kek")"')
     assert block.rfind("if [ -t 1 ]; then", 0, shown) != -1
@@ -184,11 +184,11 @@ def test_a_local_model_needs_no_model_key_but_the_unit_always_loads_one():
     # LoadCredential= fails the unit when its file is missing (baseline:
     # 243/CREDENTIALS on a local-model host), so the bootstrap leaves an empty
     # placeholder and the start script exports the key only when non-empty.
-    assert "model_api_key:/etc/jarvis/credentials/model_api_key" in (DEPLOY / "jarvis.service").read_text()
-    bootstrap = (DEPLOY / "bootstrap.sh").read_text()
+    assert "model_api_key:/etc/jarvis/credentials/model_api_key" in (DEPLOY / "jarvis.service").read_text(encoding="utf-8")
+    bootstrap = (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8")
     assert 'if [ ! -e "$CRED_DIR/model_api_key" ]; then' in bootstrap
     assert '(umask 077; : > "$CRED_DIR/model_api_key")' in bootstrap
-    start = (DEPLOY / "jarvis-start.sh").read_text()
+    start = (DEPLOY / "jarvis-start.sh").read_text(encoding="utf-8")
     assert 'if [ -s "$CREDENTIALS_DIRECTORY/model_api_key" ]; then' in start
     assert 'if [ -s "$CREDENTIALS_DIRECTORY/superuser_token" ]; then' in start
 
@@ -197,9 +197,9 @@ def test_the_service_logs_with_level_and_logger_and_no_request_lines():
     import json
     import logging.config
 
-    start = (DEPLOY / "jarvis-start.sh").read_text()
+    start = (DEPLOY / "jarvis-start.sh").read_text(encoding="utf-8")
     assert '--log-config "$JARVIS_HOME/deploy/logging.json"' in start
-    config = json.loads((DEPLOY / "logging.json").read_text())
+    config = json.loads((DEPLOY / "logging.json").read_text(encoding="utf-8"))
     assert "%(levelname)s %(name)s" in config["formatters"]["journal"]["format"]
     assert config["loggers"]["hypermind"]["level"] == "INFO"
     assert config["loggers"]["uvicorn.access"] == {"level": "WARNING", "handlers": [], "propagate": False}
@@ -212,7 +212,7 @@ def test_the_service_logs_with_level_and_logger_and_no_request_lines():
 # ── F7: backup, restore and KEK rotation ───────────────────────────────────
 
 def test_the_backup_never_includes_credentials_and_says_so():
-    text = (DEPLOY / "backup.sh").read_text()
+    text = (DEPLOY / "backup.sh").read_text(encoding="utf-8")
     commands = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
     assert not any("credentials" in line for line in commands)
     assert 'echo "kek_included: no"' in text
@@ -221,14 +221,14 @@ def test_the_backup_never_includes_credentials_and_says_so():
     assert "for sub in mem0_storage vault vault_index; do" in text
     assert '-czf "$WORK/state.tar.gz" "${STATE_PARTS[@]}"' in text
     assert not any('tar -C "$STATE_DIR"' in line and line.rstrip().endswith(" .") for line in commands)
-    restore = (DEPLOY / "restore.sh").read_text()
+    restore = (DEPLOY / "restore.sh").read_text(encoding="utf-8")
     assert "for sub in mem0_storage vault vault_index; do" in restore   # the same three parts
     assert "umask 077" in text and 'install -d -m 0700 "$OUT"' in text
     assert 'chmod 0600 "$ARCHIVE.partial"' in text
 
 
 def test_the_restore_never_drops_or_overwrites():
-    text = (DEPLOY / "restore.sh").read_text()
+    text = (DEPLOY / "restore.sh").read_text(encoding="utf-8")
     assert "dropdb" not in text and "DROP " not in text.upper().replace("DROP AND RECREATE", "")
     assert "is not empty" in text                          # an empty database only
     assert "pre-restore-" in text                          # existing state moved aside
@@ -238,7 +238,7 @@ def test_the_restore_never_drops_or_overwrites():
 
 
 def test_kek_rotation_keeps_keys_off_command_lines():
-    text = (DEPLOY / "rotate-kek.sh").read_text()
+    text = (DEPLOY / "rotate-kek.sh").read_text(encoding="utf-8")
     assert 'HYPERMIND_KEK="$(cat "$KEK")" HYPERMIND_NEW_KEK="$(cat "$NEW")" \\' in text
     assert "-m server.composition.kek_rotate" in text
     assert 'mv -f "$NEW" "$KEK"' in text                   # atomic swap
@@ -248,7 +248,7 @@ def test_kek_rotation_keeps_keys_off_command_lines():
 # ── F5: the proxies expose exactly the server's public surface ─────────────
 
 def _caddy_paths() -> set[str]:
-    match = re.search(r"@jarvis path (.+)", (DEPLOY / "Caddyfile").read_text())
+    match = re.search(r"@jarvis path (.+)", (DEPLOY / "Caddyfile").read_text(encoding="utf-8"))
     assert match
     return set(match.group(1).split())
 
@@ -258,7 +258,7 @@ def _caddy_admits(path: str, patterns: set[str]) -> bool:
 
 
 def _tunnel_regex() -> re.Pattern[str]:
-    ingress = yaml.safe_load((DEPLOY / "cloudflared.example.yml").read_text())["ingress"]
+    ingress = yaml.safe_load((DEPLOY / "cloudflared.example.yml").read_text(encoding="utf-8"))["ingress"]
     assert ingress[-1] == {"service": "http_status:404"}
     return re.compile(ingress[0]["path"])
 
@@ -289,7 +289,7 @@ def test_nothing_else_is_forwarded(path):
 
 
 def test_caddy_throttles_the_unauthenticated_endpoints_and_strips_query_strings():
-    text = (DEPLOY / "Caddyfile").read_text()
+    text = (DEPLOY / "Caddyfile").read_text(encoding="utf-8")
     assert "@unauthenticated path /api/v1/auth/* /api/v1/sessions/token" in text
     assert "rate_limit @unauthenticated" in text
     assert "reverse_proxy 127.0.0.1:8000" in text
