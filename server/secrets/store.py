@@ -35,7 +35,7 @@ import uuid
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.secrets.audit_port import SecretAuditEvent, SecretAuditSink
@@ -43,6 +43,7 @@ from server.secrets.crypto import DEK_BYTES, aead_decrypt, aead_encrypt, generat
 from server.secrets.errors import (
     SecretDenied,
     SecretNotFound,
+    SecretIntegrityError,
     SecretStoreLocked,
 )
 from server.secrets.requester import RequesterKind, SecretRequester
@@ -233,19 +234,36 @@ class EncryptedLocalSecretStore(SecretStore):
 
         if hmac.compare_digest(old_kek, new_kek):
             raise ValueError("the new KEK must differ from the current one")
-        rows = list((await session.execute(select(SecretStoreKey))).scalars().all())
+        # Two rotations at once must not both read the old wraps and let the
+        # last commit win (its operator's KEK would then be the only one that
+        # opens the store, and the other operator would believe theirs does).
+        # FOR UPDATE makes a second rotation on PostgreSQL wait, then fail to
+        # open the re-sealed rows with its stale old KEK. SQLite ignores FOR
+        # UPDATE and may run the read outside the write transaction, so each
+        # write below is also a compare-and-swap on the wrap that was read.
+        rows = list((await session.execute(select(SecretStoreKey).with_for_update())).scalars().all())
         if not rows:
             raise SecretStoreLocked(
                 "the SecretStore has never been bootstrapped — there is no key to re-seal (15 §3)"
             )
-        resealed: list[tuple[SecretStoreKey, bytes, bytes]] = []
+        resealed: list[tuple[str, bytes, bytes, bytes]] = []
         for row in rows:
             aad = row.key_id.encode("ascii")
             dek = aead_decrypt(old_kek, row.wrap_nonce, row.wrapped_dek, aad=aad)
-            resealed.append((row, *aead_encrypt(new_kek, dek, aad=aad)))
-        for row, nonce, wrapped in resealed:
-            row.wrap_nonce = nonce
-            row.wrapped_dek = wrapped
+            resealed.append((row.key_id, row.wrap_nonce, *aead_encrypt(new_kek, dek, aad=aad)))
+        for key_id, old_nonce, nonce, wrapped in resealed:
+            result = await session.execute(
+                update(SecretStoreKey)
+                .where(SecretStoreKey.key_id == key_id, SecretStoreKey.wrap_nonce == old_nonce)
+                .values(wrap_nonce=nonce, wrapped_dek=wrapped)
+                .execution_options(synchronize_session="fetch")
+            )
+            if result.rowcount != 1:
+                # Another rotation re-sealed this row after we read it. The
+                # caller's transaction is rolled back, so nothing is written.
+                raise SecretIntegrityError(
+                    "a data key was re-sealed concurrently by another rotation; nothing was changed"
+                )
         await session.flush()
         await audit.record_secret_event(
             SecretAuditEvent(

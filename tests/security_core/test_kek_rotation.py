@@ -174,3 +174,44 @@ async def test_the_cli_refuses_without_a_new_kek(tmp_path, monkeypatch, capsys):
     assert await kek_rotate._run(config_path) == 1
     assert "refused" in capsys.readouterr().err
 
+
+
+async def test_two_concurrent_rotations_cannot_both_win(tmp_path):
+    """Rotation A has re-sealed the rows but not committed when rotation B
+    starts. B must not read the old wraps and overwrite A's (the last commit
+    winning would leave A's operator holding a KEK that no longer opens the
+    store). The rows are read FOR UPDATE, so on PostgreSQL B waits, then fails
+    to open A's wraps with the old KEK; SQLite refuses B's write outright.
+    Either way exactly A's new KEK opens the store."""
+
+    import asyncio
+
+    from sqlalchemy.exc import DBAPIError
+
+    from server.security.audit import AuditLogger
+    from server.storage import SQLAlchemyStorageBackend
+
+    backend = SQLAlchemyStorageBackend(database_url_for(tmp_path / "race.db"))
+    await backend.init_models()
+    old_value, new_a, new_b = make_test_kek(), make_test_kek(), make_test_kek()
+    async with backend.session() as session:
+        await EncryptedLocalSecretStore().bootstrap(session, _raw(old_value))
+        await session.commit()
+    try:
+        async with backend.session() as a, backend.session() as b:
+            await EncryptedLocalSecretStore().rewrap_kek(
+                a, _raw(old_value), _raw(new_a), AuditLogger(a, request_id=uuid.uuid4()))
+            racer = asyncio.ensure_future(EncryptedLocalSecretStore().rewrap_kek(
+                b, _raw(old_value), _raw(new_b), AuditLogger(b, request_id=uuid.uuid4())))
+            await asyncio.sleep(0.5)   # B is now blocked on A's row locks (PostgreSQL)
+            await a.commit()
+            with pytest.raises((SecretIntegrityError, DBAPIError)):
+                await racer
+            await b.rollback()
+        async with backend.session() as session:
+            await EncryptedLocalSecretStore().unlock(session, _raw(new_a))
+            for other in (old_value, new_b):
+                with pytest.raises(SecretIntegrityError):
+                    await EncryptedLocalSecretStore().unlock(session, _raw(other))
+    finally:
+        await backend.dispose()
