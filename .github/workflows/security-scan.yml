@@ -53,7 +53,9 @@ jobs:
           python-version: "3.11"
 
       - name: Install pip-audit
-        run: python -m pip install -q --upgrade pip pip-audit
+        # The runner image's own setuptools is audited too, so bring the
+        # toolchain current first; it is not a JARVIS dependency.
+        run: python -m pip install -q --upgrade pip setuptools pip-audit
 
       - name: Install the dependency set
         if: matrix.target != 'browser-runtime'
