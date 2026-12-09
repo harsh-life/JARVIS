@@ -39,8 +39,9 @@ that isolation boundary's implementation:
   child — a descendant does not survive because its parent exited first. On
   Linux the leader stays unreaped until then, so the group/session ID cannot
   be reused by an unrelated process, and the tree is verified empty
-  (`ProcessTree`). A descendant that calls `setsid()` escapes; only a cgroup
-  would contain it;
+  (`ProcessTree`). A confined descendant cannot call `setsid()` (seccomp
+  refuses it), so it cannot leave the session; under break-glass, which is
+  unconfined, it can, and only a cgroup would contain it;
 * **kernel confinement, with no switch** — every child is confined by Landlock
   and seccomp (`confinement.py`), or does not run. The one exception is a
   break-glass record (20 §2): superuser-activated for one task, its owner and
@@ -726,10 +727,12 @@ class ProcessTree:
     signalled `SIGTERM` → `SIGKILL` without being able to verify that it is
     empty; the cleanup status says `unverified`.
 
-    Known limit, everywhere: a descendant that calls `setsid()` leaves the
-    session and the group, and is not reached. Only a per-execution cgroup
-    (not implemented here — docs/RUNNING_EXECUTION.md "Process trees") closes
-    that.
+    `setsid()`: under Landlock confinement (`confinement.py`) the seccomp
+    filter refuses it, so no descendant can leave the session and every one is
+    reached. Without confinement (break-glass) a descendant that calls
+    `setsid()` leaves the session and the group, and is not reached; only a
+    per-execution cgroup (not implemented — docs/RUNNING_EXECUTION.md
+    "Process trees") would close that.
     """
 
     def __init__(self, process: subprocess.Popen) -> None:

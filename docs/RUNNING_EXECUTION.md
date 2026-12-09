@@ -201,9 +201,15 @@ outlived `SIGKILL`, e.g. an uninterruptible process). Elsewhere (macOS — only
 break-glass runs can happen there) the tree is signalled without
 verification (`cleanup: unverified`).
 
-**Known limit:** a descendant that calls `setsid()` leaves the session and the
-group and is not reached. Landlock and seccomp do not prevent `setsid`. Only
-a cgroup contains that; see above.
+**Leaving the session (`setsid`).** The cleanup finds a task's processes by
+session, so a descendant that started its own session would outlive the
+timeout. Under confinement the seccomp filter refuses `setsid` with `EPERM`
+(2026-12-09), so a confined descendant cannot leave and is always reached.
+**Break-glass runs are unconfined**: there a descendant can still call
+`setsid()` and escape the cleanup; only a per-execution cgroup would contain
+that (see above). Regression tests: `tests/execution/test_process_tree.py`
+(`…tries_to_start_its_own_session…`, both paths) and
+`tests/execution/test_process_confinement.py`.
 
 #### Output
 

@@ -157,6 +157,79 @@ async def test_a_silent_client_is_closed(channel, monkeypatch):
     assert await ws.expect_close() == 4001
 
 
+# ── refused before a hello: closed AND audited, nothing of the frame kept ──
+
+
+async def _rejections(channel) -> list[tuple[str, str, str]]:
+    from sqlalchemy import select
+
+    from server.storage.models import AuditEvent
+
+    async with channel.api.storage.session() as db:
+        rows = (await db.execute(select(AuditEvent).where(AuditEvent.action == "device.channel.rejected")
+                                 .order_by(AuditEvent.timestamp))).scalars().all()
+        return [(r.resource, r.result, r.actor) for r in rows]
+
+
+async def test_a_hello_timeout_is_audited(channel, monkeypatch):
+    monkeypatch.setattr(channel_module, "HELLO_TIMEOUT_SECONDS", 0.1)
+    ws = channel.socket()
+    await ws.connect()
+    assert await ws.expect_close() == 4001
+    await ws.finish()
+    assert await _rejections(channel) == [("device_channel:hello_timeout", "blocked", "system")]
+
+
+@pytest.mark.parametrize("frame", [
+    "not json at all",
+    '{"type": "result", "op_id": "x"}',                      # a valid frame, but not a hello
+    '{"type": "hello"}',                                     # a hello missing its fields
+    '{"type": "hello", "access_token": "' + "A" * 9000 + '"}',   # over MAX_CONTROL_FRAME_BYTES
+])
+async def test_an_invalid_hello_is_audited_without_its_content(channel, frame):
+    ws = channel.socket()
+    await ws.connect()
+    await ws.send_text(frame)
+    assert await ws.expect_close() == 4008
+    await ws.finish()
+    assert await _rejections(channel) == [("device_channel:invalid_hello", "blocked", "system")]
+    async with channel.api.storage.session() as db:
+        assert not await database_contains(db, "A" * 64)
+        assert not await database_contains(db, "not json at all")
+
+
+async def test_a_binary_first_frame_is_refused_and_audited(channel):
+    ws = channel.socket()
+    await ws.connect()
+    await ws._inbound.put({"type": "websocket.receive", "bytes": b"\x00hello"})
+    assert await ws.expect_close() == 4008
+    await ws.finish()
+    assert await _rejections(channel) == [("device_channel:invalid_hello", "blocked", "system")]
+
+
+async def test_a_client_that_leaves_before_a_hello_is_not_audited(channel):
+    ws = channel.socket()
+    await ws.connect()
+    await ws.disconnect()
+    assert await _rejections(channel) == []
+
+
+async def test_a_refused_hello_still_closes_when_the_audit_store_fails(channel, monkeypatch):
+    """The socket is closed before the audit write, and a failed write is
+    logged, not raised: a store problem never keeps a refused socket open."""
+
+    class Broken:
+        def session(self):
+            raise RuntimeError("store down")
+
+    monkeypatch.setattr(channel.app.state, "storage", Broken())
+    ws = channel.socket()
+    await ws.connect()
+    await ws.send_text("not json")
+    assert await ws.expect_close() == 4008
+    await ws.finish()
+
+
 async def test_a_client_on_another_mapping_version_is_refused(channel):
     """ANDC-T4 at the channel: an out-of-date client cannot even connect."""
 
