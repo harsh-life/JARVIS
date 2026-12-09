@@ -8,7 +8,10 @@
 # root-only (directory 0700, file 0600), containing:
 #   MANIFEST         what was backed up: time, code commit, schema revision, sha256 of each part
 #   database.sql.gz  the store (pg_dump, plain SQL, no owner/privileges) or database.sqlite3.gz
-#   state.tar.gz     /var/lib/jarvis without models/ (re-provisioned) and sandboxes/ (per-task temp)
+#   state.tar.gz     mem0_storage/, vault/ and vault_index/ from /var/lib/jarvis — the user state
+#                    restore.sh puts back. Nothing else from that directory: it is also the
+#                    service user's HOME, where a remote store's ~/.pgpass lives (deploy/postgres.md);
+#                    models/ is re-provisioned and sandboxes/ is per-task temp.
 #   config.yaml      /etc/jarvis/config.yaml — references only, never a secret
 #
 # It NEVER contains /etc/jarvis/credentials: not the KEK, not the model key,
@@ -99,9 +102,18 @@ else
     DB_PART=database.sqlite3.gz
 fi
 
-say "archiving $STATE_DIR (without models/ and sandboxes/)"
-tar -C "$STATE_DIR" --exclude=./models --exclude=./sandboxes --exclude=./.cache \
-    -czf "$WORK/state.tar.gz" .
+say "archiving the user state in $STATE_DIR (mem0_storage, vault, vault_index)"
+# An allow-list, not exclusions: $STATE_DIR is the service HOME, so anything a
+# tool drops there (~/.pgpass, caches) must never ride along into a backup.
+STATE_PARTS=()
+for sub in mem0_storage vault vault_index; do
+    [ -e "$STATE_DIR/$sub" ] && STATE_PARTS+=("./$sub")
+done
+if [ ${#STATE_PARTS[@]} -gt 0 ]; then
+    tar -C "$STATE_DIR" -czf "$WORK/state.tar.gz" "${STATE_PARTS[@]}"
+else
+    tar -C "$STATE_DIR" -czf "$WORK/state.tar.gz" --files-from /dev/null
+fi
 restart_if_needed
 
 cp "$CONFIG" "$WORK/config.yaml"

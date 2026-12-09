@@ -216,7 +216,13 @@ def test_the_backup_never_includes_credentials_and_says_so():
     commands = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
     assert not any("credentials" in line for line in commands)
     assert 'echo "kek_included: no"' in text
-    assert "--exclude=./models" in text and "--exclude=./sandboxes" in text
+    # State is an allow-list of what restore.sh puts back — never the whole
+    # service HOME, which can hold a remote store's ~/.pgpass.
+    assert "for sub in mem0_storage vault vault_index; do" in text
+    assert '-czf "$WORK/state.tar.gz" "${STATE_PARTS[@]}"' in text
+    assert not any('tar -C "$STATE_DIR"' in line and line.rstrip().endswith(" .") for line in commands)
+    restore = (DEPLOY / "restore.sh").read_text()
+    assert "for sub in mem0_storage vault vault_index; do" in restore   # the same three parts
     assert "umask 077" in text and 'install -d -m 0700 "$OUT"' in text
     assert 'chmod 0600 "$ARCHIVE.partial"' in text
 

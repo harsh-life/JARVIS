@@ -248,6 +248,11 @@ if [ -x $JARVIS_HOME/deploy/backup.sh ] && [ -x $JARVIS_HOME/deploy/restore.sh ]
     info "backup and restore drill"
     BK=/var/backups/jarvis-drill
     rm -rf $BK
+    # The service HOME is the state directory; a remote store's password file
+    # lives there (deploy/postgres.md §3). Plant one: it must not be backed up.
+    PGPASS_MARKER="pgpass-$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"   # never printed
+    install -m 0600 -o jarvis -g jarvis /dev/null "$STATE/.pgpass"
+    printf 'db.example.invalid:5432:jarvis:jarvis:%s\n' "$PGPASS_MARKER" > "$STATE/.pgpass"
     if $JARVIS_HOME/deploy/backup.sh --out $BK >"$LOG_DIR/backup.log" 2>&1; then
         pass "backup.sh writes a backup while the server runs"
     else
@@ -265,8 +270,10 @@ if [ -x $JARVIS_HOME/deploy/backup.sh ] && [ -x $JARVIS_HOME/deploy/restore.sh ]
     check "the backup does not contain the model key credential" \
         bash -c "! grep -raqF -- 'ci-placeholder-not-a-key' '$X'"
     check "the stored secret is only ciphertext in the backup" bash -c "! grep -raqF -- '$MARKER' '$X'"
+    check "the service HOME's .pgpass is not in the backup" bash -c "! grep -raqF -- '$PGPASS_MARKER' '$X'"
     check "the backup holds the secret's handle (the store really is in it)" grep -raqF -- "${HANDLE#secretstore:}" "$X"
     rm -rf "$X"
+    rm -f "$STATE/.pgpass"
     systemctl stop jarvis
     runuser -u postgres -- dropdb jarvis
     runuser -u postgres -- createdb --owner=jarvis jarvis
