@@ -45,7 +45,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Make the runner a fresh host
         # The runner image ships a PostgreSQL install and other tooling; remove
@@ -68,7 +68,7 @@ jobs:
           sudo journalctl -u jarvis --no-pager > "$RUNNER_TEMP/lifecycle/journal-jarvis-final.log" 2>&1 || true
           sudo chmod -R a+r "$RUNNER_TEMP/lifecycle" || true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: lifecycle-logs-${{ matrix.os }}

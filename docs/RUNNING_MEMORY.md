@@ -18,7 +18,7 @@ Three context layers, never merged (MEM-001):
 ## 1. What is installed, and what it does *not* do
 
 ```bash
-pip install -e '.[memory]'   # mem0ai==2.2.1, chromadb==1.5.9, fastembed==0.8.1
+pip install -e '.[memory]'   # mem0ai==2.2.1, chromadb==1.5.9, fastembed==0.9.1
 ```
 
 - **Mem0 is a library, not a service**, and not forked. One adapter

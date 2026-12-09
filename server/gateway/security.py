@@ -137,6 +137,7 @@ def build_security_core(
                 domains=frozenset(config.security.oidc.allowed_domains),
             ),
             client_secret=client_secret,
+            max_pending_states=config.security.rate_limits.oidc_pending_login_states,
         ),
         devices=DeviceService(secret_store=secret_store, repository=auth_repository),
         step_up=StepUpService(),

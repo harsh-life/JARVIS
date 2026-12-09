@@ -50,7 +50,7 @@ dependencies = [
 memory = [
     "mem0ai==2.2.1",
     "chromadb==1.5.9",
-    "fastembed==0.8.1",
+    "fastembed==0.9.1",
     "dulwich==1.2.15",
 ]
 dev = [
