@@ -12,7 +12,7 @@ for n8n; nothing external is called.
 | uncertain outcomes are never retried | `test_a_lost_connection_after_sending_is_uncertain`, `test_cancellation_after_sending_is_recorded_uncertain` |
 | only provably unsent attempts re-run | `test_a_call_that_never_left_may_run_again`, `test_a_stale_reservation_is_re_taken` |
 | concurrent duplicates across processes | `test_two_instances_sharing_the_store_send_once` |
-| a stalled attempt whose stale reservation was re-taken cannot send or move the key (fencing) | `test_a_stalled_attempt_whose_reservation_was_re_taken_sends_nothing`, `test_a_stale_holders_late_writes_change_nothing`, `test_the_in_memory_ledger_fences_the_same_way` |
+| a stalled attempt whose stale reservation was re-taken cannot send or move the key (fencing) | `test_a_stalled_attempt_whose_reservation_was_re_taken_sends_nothing`, `test_a_stale_holders_late_writes_change_nothing`, `test_concurrent_re_takes_of_a_stale_reservation_yield_one_holder`, `test_the_in_memory_ledger_fences_the_same_way` |
 | retention | `test_old_records_are_pruned` |
 | no credential or response data in the record's audit-facing fields | `test_the_record_holds_no_credential` |
 """
@@ -299,6 +299,29 @@ async def test_a_stale_holders_late_writes_change_nothing(store):
     # and an in-progress key is never re-taken.
     assert not await ledger(store).record(key, InvocationState.IN_PROGRESS, holder=new.holder)
     assert (await ledger(store).reserve(key, **who)).state is InvocationState.IN_PROGRESS
+
+
+async def test_concurrent_re_takes_of_a_stale_reservation_yield_one_holder(store):
+    """Several processes find the same stale reservation at once and all try
+    to re-take it. The conditional re-open admits exactly one: one new holder,
+    and only that holder's claim is accepted."""
+
+    key = idempotency_key(request(ARGS), "jarvis.echo", ARGS["inputs"])
+    who = {"user_id": uuid.UUID(int=1), "task_id": uuid.UUID(int=2), "workflow_id": "jarvis.echo"}
+    past = datetime.now(timezone.utc) - timedelta(hours=1)
+    dead = await StorageInvocationLedger(store, stale_after=timedelta(minutes=5), clock=lambda: past).reserve(key, **who)
+    assert isinstance(dead, Reservation)
+    contenders = [ledger(store) for _ in range(6)]
+    outcomes = await asyncio.gather(*(c.reserve(key, **who) for c in contenders))
+    winners = [o for o in outcomes if isinstance(o, Reservation)]
+    assert len(winners) == 1 and winners[0].holder != dead.holder
+    assert all(o.state in (InvocationState.RESERVED, InvocationState.IN_PROGRESS)
+               for o in outcomes if not isinstance(o, Reservation))
+    claims = await asyncio.gather(*(c.record(key, InvocationState.IN_PROGRESS, holder=h)
+                                    for c in contenders for h in (dead.holder, winners[0].holder)))
+    assert claims.count(True) == 1
+    [row] = await rows(store)
+    assert (row.state, row.holder) == ("in_progress", winners[0].holder)
 
 
 async def test_the_in_memory_ledger_fences_the_same_way():
