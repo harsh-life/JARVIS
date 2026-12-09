@@ -168,6 +168,37 @@ async def test_pathname_unix_sockets_are_refused(tmp_path):
     assert "PermissionError" in out
 
 
+# ── leaving the session ───────────────────────────────────────────────────
+
+
+@needs_landlock
+async def test_a_confined_process_cannot_start_its_own_session(tmp_path):
+    """ProcessTree finds a task's processes by session; a process that left it
+    would outlive the task's timeout and cleanup. seccomp refuses setsid()."""
+
+    # The launched process already leads its session, and the kernel refuses
+    # setsid() to a group leader whatever the filter says. A forked child is
+    # not a leader, so only seccomp can refuse it there.
+    code, out = await _python(
+        confined(),
+        """
+        import os
+        pid = os.fork()
+        if pid == 0:
+            try:
+                os.setsid()
+                os._exit(10)
+            except PermissionError:
+                os._exit(20)
+        _, status = os.waitpid(pid, 0)
+        print("child-exit", os.waitstatus_to_exitcode(status))
+        """,
+        tmp_path,
+    )
+    assert code == 0, out
+    assert "child-exit 20" in out
+
+
 # ── the server process itself ─────────────────────────────────────────────
 
 

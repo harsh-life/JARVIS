@@ -1529,6 +1529,11 @@ MUTANTS: tuple[Mutant, ...] = (
            '                statement = statement.where(AutomationInvocationRow.state == InvocationState.RESERVED.value)',
            '                statement = statement',
            (*PY, "tests/execution/test_automation_n8n_durability.py")),
+    Mutant('M-AG256', "device channel: a connection refused before its hello is not audited",
+           'server/gateway/routers/device_channel.py',
+           '            await AuditLogger(db, request_id=uuid.uuid4()).record(',
+           '            if False: await AuditLogger(db, request_id=uuid.uuid4()).record(',
+           (*PY, "tests/security_core/test_device_channel.py")),
 )
 
 

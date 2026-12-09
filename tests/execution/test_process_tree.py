@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import json
 import logging
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -140,6 +142,43 @@ async def test_timeout_ends_every_descendant(tmp_path):
     assert result.metadata["timed_out"] is True and result.metadata["exit_code"] == -1
     for pid in pids(marker.read_text(encoding="utf-8")):
         assert await eventually_dead(pid, 1.0)
+
+
+async def test_a_descendant_that_tries_to_start_its_own_session_is_still_ended(tmp_path, execution_path):
+    """The `setsid()` escape: a descendant that left the session would not be
+    found by the session-based cleanup and would outlive the timeout. Confined,
+    seccomp refuses the call, so the descendant stays in the session and is
+    ended. Under break-glass (unconfined) the escape still works — the
+    documented limit; there the survivor is killed here, by the test."""
+
+    ex = executor(allowed_executables=["python3"])
+    code = (
+        "import os, time\n"
+        "if os.fork() == 0:\n"
+        "    try:\n"
+        "        os.setsid(); outcome = 'left'\n"
+        "    except PermissionError:\n"
+        "        outcome = 'refused'\n"
+        "    with open('escapee', 'w') as f: f.write(f'{os.getpid()} {outcome}')\n"
+        "    time.sleep(30)\n"
+        "    os._exit(0)\n"
+        "time.sleep(30)\n"
+    )
+    result = await ex.run(["python3", "-c", code], cwd=str(tmp_path), timeout=3.0)
+    assert result.metadata["timed_out"] is True
+    pid_text, outcome = (await wait_for_file(tmp_path / "escapee")).split()
+    pid = int(pid_text)
+    if execution_path == "confined":
+        assert outcome == "refused"
+        assert await eventually_dead(pid, 1.0), "a confined descendant escaped the session cleanup"
+        return
+    # break-glass: unconfined, so the documented limit applies.
+    try:
+        if outcome == "left":
+            assert alive(pid)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
 
 
 async def test_cancellation_ends_every_descendant(tmp_path):

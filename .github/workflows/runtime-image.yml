@@ -9,7 +9,8 @@
 # cannot be enabled.
 #
 # No stored secret: publishing uses the workflow's own GITHUB_TOKEN with
-# `packages: write`, granted to this workflow only.
+# `packages: write`, granted only to the `publish` job, which never runs for a
+# pull request. The pull-request job (`build`) gets a read-only token.
 
 name: Runtime image
 
@@ -23,14 +24,39 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
-  browser-use:
+  build:
+    # Pull requests: build and smoke-test only, with a read-only token.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Build (base pinned by digest, dependencies --require-hashes)
+        run: podman build --pull=missing -t "jarvis-browser-use:${GITHUB_SHA}" runtime/browser_use
+
+      - name: Smoke test (imports, Chromium, telemetry off)
+        run: >-
+          podman run --rm --network=none --entrypoint=python "jarvis-browser-use:${GITHUB_SHA}" -c
+          "import sys; sys.path.insert(0, '/opt/jarvis'); import browser_use, jarvis_llm, protocol, forwarder;
+          from browser_use.config import CONFIG; assert not CONFIG.ANONYMIZED_TELEMETRY;
+          assert not CONFIG.BROWSER_USE_CLOUD_SYNC"
+
+  publish:
+    # main and manual runs: the same build and smoke test, then publish. The
+    # only job with `packages: write`; never runs for a pull request.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Build (base pinned by digest, dependencies --require-hashes)
         run: podman build --pull=missing -t "jarvis-browser-use:${GITHUB_SHA}" runtime/browser_use
@@ -43,7 +69,6 @@ jobs:
           assert not CONFIG.BROWSER_USE_CLOUD_SYNC"
 
       - name: Publish and report the digest to pin
-        if: github.event_name != 'pull_request'
         env:
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
