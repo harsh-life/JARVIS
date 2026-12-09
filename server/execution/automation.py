@@ -28,9 +28,11 @@ change that decision. What it does enforce is the *shape* the operator pinned:
   one whose outcome is unknown (timeout, lost connection, cancellation, a
   crash mid-call, or another attempt holding it) is refused as
   `outcome_uncertain` — never retried automatically. Only a call that
-  provably sent nothing (`failed_before_send`) may be attempted again. The key
-  is also sent to n8n (`X-Jarvis-Idempotency-Key`) so a workflow can dedupe on
-  its own side;
+  provably sent nothing (`failed_before_send`) may be attempted again. Every
+  write is fenced by the reservation's holder token, so an attempt that
+  stalled until another one re-took its stale reservation can no longer claim
+  the key or send. The key is also sent to n8n (`X-Jarvis-Idempotency-Key`) so
+  a workflow can dedupe on its own side;
 * **exactly-once is not claimed**: JARVIS can guarantee it never *re-sends*
   a key, not that n8n (or the systems a workflow calls) performed an action
   exactly once. That needs the downstream workflow to dedupe on the key;
@@ -52,6 +54,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import secrets
 import uuid
 from dataclasses import dataclass
 from enum import Enum
@@ -153,42 +156,70 @@ class LedgerEntry:
     error_code: str | None = None
 
 
+@dataclass(frozen=True)
+class Reservation:
+    """The caller now holds the key. `holder` is a fencing token: every later
+    write for this attempt must present it, and a write whose holder no longer
+    matches changes nothing. A stale reservation that another attempt re-took
+    gets a new holder, so the original attempt can no longer move the key —
+    in particular it can no longer claim it `in_progress` and send."""
+
+    holder: str
+
+
+def new_holder() -> str:
+    return secrets.token_hex(16)
+
+
 class InvocationLedger(Protocol):
     """Where the executor keeps its idempotency record. The production
     implementation is table-backed and durable (`server/composition/
     automation_ledger.py`); this package only states the contract."""
 
     async def reserve(self, key: str, *, user_id: uuid.UUID, task_id: uuid.UUID | None,
-                      workflow_id: str) -> LedgerEntry | None:
-        """Claim `key` for a new attempt, durably. `None`: the caller now holds
-        it (a new key, a previous attempt that provably sent nothing, or a
-        stale reservation whose holder never marked it in progress). Otherwise
-        the existing entry, which the caller must never re-execute."""
+                      workflow_id: str) -> Reservation | LedgerEntry:
+        """Claim `key` for a new attempt, durably. A `Reservation`: the caller
+        now holds it (a new key, a previous attempt that provably sent nothing,
+        or a stale reservation whose holder never marked it in progress), under
+        a fresh holder token. Otherwise the existing entry, which the caller
+        must never re-execute."""
         ...
 
-    async def record(self, key: str, state: InvocationState, *, content: str | None = None,
-                     error_code: str | None = None) -> None:
-        """Move `key` to `state`, durably, before returning."""
+    async def record(self, key: str, state: InvocationState, *, holder: str, content: str | None = None,
+                     error_code: str | None = None) -> bool:
+        """Move `key` to `state`, durably, before returning — only if `holder`
+        still holds it (and, for `in_progress`, only from `reserved`). Returns
+        whether the write happened; `False` means another attempt holds the key
+        and nothing was changed."""
         ...
 
 
 class InMemoryInvocationLedger:
     """**Not durable** — process memory only, for unit tests. It does not
     survive a restart and must never back a deployment; the composition root
-    always wires the table-backed ledger."""
+    always wires the table-backed ledger. Same fencing rules as the table."""
 
     def __init__(self) -> None:
         self.entries: dict[str, LedgerEntry] = {}
+        self.holders: dict[str, str] = {}
 
     async def reserve(self, key, *, user_id, task_id, workflow_id):  # noqa: ARG002
         existing = self.entries.get(key)
         if existing is not None and existing.state is not InvocationState.FAILED_BEFORE_SEND:
             return existing
+        holder = new_holder()
         self.entries[key] = LedgerEntry(InvocationState.RESERVED)
-        return None
+        self.holders[key] = holder
+        return Reservation(holder)
 
-    async def record(self, key, state, *, content=None, error_code=None):
+    async def record(self, key, state, *, holder, content=None, error_code=None):
+        current = self.entries.get(key)
+        if current is None or self.holders.get(key) != holder:
+            return False
+        if state is InvocationState.IN_PROGRESS and current.state is not InvocationState.RESERVED:
+            return False
         self.entries[key] = LedgerEntry(state, content, error_code)
+        return True
 
 
 class _Sent(Exception):
@@ -264,41 +295,60 @@ class N8nWorkflowExecutor:
             logger.exception("automation idempotency record unavailable; workflow=%s not sent", workflow.id)
             raise ExecutionError(ExecutionErrorCode.AUTOMATION_UNAVAILABLE,
                                  "automation idempotency record unavailable; nothing was sent") from None
-        if existing is not None:
+        if not isinstance(existing, Reservation):
             return self._replay(existing)
+        holder = existing.holder
+
+        async def record(state: InvocationState, **values: str | None) -> bool:
+            # Every write presents this attempt's fencing token. After the
+            # `in_progress` claim nobody can re-open the key, so a lost write
+            # here would mean the ledger was changed under us: say so loudly.
+            won = await self._ledger.record(key, state, holder=holder, **values)
+            if not won:
+                logger.warning("automation record for workflow=%s not written (state=%s): another attempt "
+                               "holds the key", workflow.id, state.value)
+            return won
 
         sent = False
         try:
             try:
                 body, headers, url, timeout = await self._prepare(request, workflow, inputs, key)
             except ExecutionError as exc:
-                await self._ledger.record(key, InvocationState.FAILED_BEFORE_SEND, error_code=exc.code.value)
+                await record(InvocationState.FAILED_BEFORE_SEND, error_code=exc.code.value)
                 raise
             # Durable before anything leaves: from here on a crash, a timeout
-            # or a cancellation is an uncertain outcome, never a retry.
-            await self._ledger.record(key, InvocationState.IN_PROGRESS)
+            # or a cancellation is an uncertain outcome, never a retry. The
+            # claim is fenced: if this attempt stalled until its reservation
+            # went stale and another attempt re-took the key, the claim is
+            # refused and nothing is sent from here.
+            if not await record(InvocationState.IN_PROGRESS):
+                raise ExecutionError(
+                    ExecutionErrorCode.OUTCOME_UNCERTAIN,
+                    "another attempt took over this request while it was being prepared; nothing was sent "
+                    "from here, and it is not repeated automatically",
+                )
             sent = True
             try:
                 result = await self._post(workflow, url, body, headers, timeout)
             except _NotSentError as exc:
                 sent = False
-                await self._ledger.record(key, InvocationState.FAILED_BEFORE_SEND, error_code=exc.error.code.value)
+                await record(InvocationState.FAILED_BEFORE_SEND, error_code=exc.error.code.value)
                 raise exc.error from None
             except _Sent as exc:
-                await self._ledger.record(key, InvocationState.OUTCOME_UNCERTAIN, error_code=exc.error.code.value)
+                await record(InvocationState.OUTCOME_UNCERTAIN, error_code=exc.error.code.value)
                 raise exc.error from None
             except ExecutionError as exc:
-                await self._ledger.record(key, InvocationState.FAILED, error_code=exc.code.value)
+                await record(InvocationState.FAILED, error_code=exc.code.value)
                 raise
-            await self._ledger.record(key, InvocationState.COMPLETED, content=result.content)
+            await record(InvocationState.COMPLETED, content=result.content)
             return result
         except BaseException as exc:
             if sent and not isinstance(exc, ExecutionError):
                 # Cancelled or crashed after the request may have left: record
                 # the uncertainty even while being cancelled.
                 with contextlib.suppress(Exception):
-                    await asyncio.shield(self._ledger.record(
-                        key, InvocationState.OUTCOME_UNCERTAIN, error_code=ExecutionErrorCode.CANCELLED.value
+                    await asyncio.shield(record(
+                        InvocationState.OUTCOME_UNCERTAIN, error_code=ExecutionErrorCode.CANCELLED.value
                         if isinstance(exc, asyncio.CancelledError) else ExecutionErrorCode.INTERNAL.value))
             raise
 
@@ -424,6 +474,8 @@ __all__ = [
     "LedgerEntry",
     "N8nWorkflowExecutor",
     "PinnedWorkflow",
+    "Reservation",
     "idempotency_key",
+    "new_holder",
     "validate_inputs",
 ]
