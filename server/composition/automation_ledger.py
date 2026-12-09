@@ -17,6 +17,13 @@ win them:
 Nothing else re-opens a key. `in_progress` is never re-opened: a crash after
 it was committed is an uncertain outcome, not a retry.
 
+**Fencing.** Every (re-)reservation writes a fresh random `holder` token, and
+every later write for the key is a conditional UPDATE on that token (the
+`in_progress` claim also on `state = 'reserved'`). An attempt that stalled
+until its reservation went stale, and was re-taken by another attempt, finds
+its token replaced: its claim is refused and it sends nothing, and its late
+writes (`failed_before_send`, …) change nothing.
+
 Retention: rows older than `retention` (30 days by default) are deleted the
 next time a key is reserved — bounded, opportunistic, no background job.
 """
@@ -32,7 +39,12 @@ from sqlalchemy import delete, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from server.execution.automation import InvocationState, LedgerEntry
+from server.execution.automation import (
+    InvocationState,
+    LedgerEntry,
+    Reservation,
+    new_holder,
+)
 from server.storage import StorageBackend
 from server.storage.errors import is_transient_store_error
 from server.storage.models import AutomationInvocationRow
@@ -74,8 +86,9 @@ class StorageInvocationLedger:
                 delay = min(delay * 2, 1.0)
 
     async def reserve(self, key: str, *, user_id: uuid.UUID, task_id: uuid.UUID | None,
-                      workflow_id: str) -> LedgerEntry | None:
+                      workflow_id: str) -> Reservation | LedgerEntry:
         now = self._clock()
+        holder = new_holder()
 
         async def prune(session: AsyncSession) -> None:
             await session.execute(delete(AutomationInvocationRow).where(
@@ -86,12 +99,12 @@ class StorageInvocationLedger:
         async def insert(session: AsyncSession) -> None:
             session.add(AutomationInvocationRow(
                 idempotency_key=key, user_id=user_id, task_id=task_id, workflow_id=workflow_id,
-                state=InvocationState.RESERVED.value, created_at=now, updated_at=now))
+                state=InvocationState.RESERVED.value, created_at=now, updated_at=now, holder=holder))
             await session.flush()
 
         try:
             await self._write(insert)
-            return None
+            return Reservation(holder)
         except IntegrityError:
             pass  # the key exists: read it, and re-open it only if provably unsent
 
@@ -103,12 +116,13 @@ class StorageInvocationLedger:
                     (AutomationInvocationRow.state == InvocationState.FAILED_BEFORE_SEND.value)
                     | ((AutomationInvocationRow.state == InvocationState.RESERVED.value)
                        & (AutomationInvocationRow.updated_at < now - self._stale_after)))
-                .values(state=InvocationState.RESERVED.value, error_code=None, result_content=None, updated_at=now)
+                .values(state=InvocationState.RESERVED.value, error_code=None, result_content=None, updated_at=now,
+                        holder=holder)
                 .execution_options(synchronize_session=False))
             return int(result.rowcount or 0)
 
         if await self._write(reopen) == 1:
-            return None
+            return Reservation(holder)
         async with self._storage.session() as session:
             row = await session.get(AutomationInvocationRow, key)
             if row is None:  # pruned between the two statements: treat as in progress, never re-run
@@ -117,17 +131,24 @@ class StorageInvocationLedger:
                 return LedgerEntry(InvocationState.IN_PROGRESS)
             return LedgerEntry(InvocationState(row.state), row.result_content, row.error_code)
 
-    async def record(self, key: str, state: InvocationState, *, content: str | None = None,
-                     error_code: str | None = None) -> None:
+    async def record(self, key: str, state: InvocationState, *, holder: str, content: str | None = None,
+                     error_code: str | None = None) -> bool:
         now = self._clock()
 
-        async def write(session: AsyncSession) -> None:
-            await session.execute(
-                update(AutomationInvocationRow).where(AutomationInvocationRow.idempotency_key == key)
-                .values(state=state.value, result_content=content, error_code=error_code, updated_at=now)
+        async def write(session: AsyncSession) -> int:
+            statement = (
+                update(AutomationInvocationRow)
+                .where(AutomationInvocationRow.idempotency_key == key)
+                .where(AutomationInvocationRow.holder == holder)
+            )
+            if state is InvocationState.IN_PROGRESS:
+                statement = statement.where(AutomationInvocationRow.state == InvocationState.RESERVED.value)
+            result = await session.execute(
+                statement.values(state=state.value, result_content=content, error_code=error_code, updated_at=now)
                 .execution_options(synchronize_session=False))
+            return int(result.rowcount or 0)
 
-        await self._write(write)
+        return await self._write(write) == 1
 
 
 def automation_ledger_for(config, storage: StorageBackend) -> "StorageInvocationLedger | None":
