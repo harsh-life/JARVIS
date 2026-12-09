@@ -1,0 +1,23 @@
+# Security overrides for browser-use==0.13.10's exact pins (2026-12-10).
+#
+# browser-use 0.13.10 pins these to versions with known advisories, and no
+# 0.13.x release fixes them (0.13.14 still pins pillow 12.3.0, pypdf 6.16.2,
+# mcp 2.1.1, anyio 4.12.1). browser-use 1.0 is a rewrite (a REPL agent running
+# model-written Python, Pydantic AI tool-calling models only), so moving to it is
+# an owner decision, not a dependency bump. Until then, uv's overrides replace
+# the declared pins; the image installs the lock with --no-deps --require-hashes,
+# so the lock is exactly what runs.
+#
+# Each line is the lowest release that clears every advisory pip-audit reports,
+# kept within its major version where a fix exists there. Remove a line once
+# browser-use's own pin reaches it.
+#
+#   uv pip compile --no-header --emit-index-annotation --generate-hashes \
+#     --python-version 3.12 --python-platform x86_64-manylinux_2_28 \
+#     --override overrides.txt requirements.in -o requirements.lock
+#   (run from runtime/browser_use/; reproduces the committed lock exactly)
+aiohttp>=3.14.5,<4
+anyio>=4.14.2,<5
+mcp>=2.2.0,<3
+pillow>=13.0.0,<14
+pypdf>=6.21.4,<7
