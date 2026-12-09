@@ -109,6 +109,28 @@ async def _audit(websocket: WebSocket, action: AuditAction, result: AuditResult,
         await db.commit()
 
 
+async def _reject_before_hello(websocket: WebSocket, code: DeviceCloseCode, reason: str, *, resource: str) -> None:
+    """Close a connection that never produced a valid hello, then audit it.
+
+    Nothing from the frame is recorded — not its text, not a token it might
+    have carried — only that a connection was refused and why (`resource`).
+    The socket is closed first, and an audit failure is logged rather than
+    raised, so a store problem can never keep a refused socket open."""
+
+    with contextlib.suppress(Exception):
+        await websocket.close(code=int(code), reason=reason)
+    try:
+        storage = websocket.app.state.storage
+        async with storage.session() as db:
+            await AuditLogger(db, request_id=uuid.uuid4()).record(
+                actor=AuditActor.SYSTEM, action=AuditAction.DEVICE_CHANNEL_REJECTED,
+                resource=resource, result=AuditResult.BLOCKED,
+            )
+            await db.commit()
+    except Exception:
+        logger.exception("device channel: could not audit a refused connection (%s)", resource)
+
+
 # Background resumes keep a reference until done.
 _RESUMES: set[asyncio.Task] = set()
 
@@ -241,16 +263,24 @@ async def device_channel(websocket: WebSocket) -> None:
 
     try:
         raw = await asyncio.wait_for(websocket.receive_text(), HELLO_TIMEOUT_SECONDS)
-    except (asyncio.TimeoutError, WebSocketDisconnect):
-        with contextlib.suppress(Exception):
-            await websocket.close(code=int(DeviceCloseCode.AUTH_FAILED), reason="authenticate first")
+    except WebSocketDisconnect:
+        return  # the client left before saying anything: no decision was made
+    except asyncio.TimeoutError:
+        await _reject_before_hello(websocket, DeviceCloseCode.AUTH_FAILED, "authenticate first",
+                                   resource="device_channel:hello_timeout")
+        return
+    except KeyError:
+        # A binary first frame: Starlette's receive_text has no "text" key.
+        await _reject_before_hello(websocket, DeviceCloseCode.PROTOCOL_ERROR, "expected hello",
+                                   resource="device_channel:invalid_hello")
         return
     try:
         if len(raw.encode("utf-8")) > MAX_CONTROL_FRAME_BYTES:
             raise ValueError("oversized hello")
         hello = DeviceHello.model_validate_json(raw)
     except (ValueError, ValidationError):
-        await websocket.close(code=int(DeviceCloseCode.PROTOCOL_ERROR), reason="expected hello")
+        await _reject_before_hello(websocket, DeviceCloseCode.PROTOCOL_ERROR, "expected hello",
+                                   resource="device_channel:invalid_hello")
         return
 
     outcome = await _authenticate(websocket, hello)

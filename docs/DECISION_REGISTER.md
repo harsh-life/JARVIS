@@ -1028,6 +1028,7 @@ preserved in its docstring; rows re-measured contained after retirement).
 | HARD-AUTH-1 | A remotely exposed server (non-loopback `server.host`, or routable `server.base_url`) refuses to start without an explicit admission policy (allow-list, or `security.oidc.allow_open_registration: true`, logged). Local development unchanged. | `server/config/preconditions.py` |
 | HARD-DATA-1 | Data-at-rest inventory; only SecretStore values are encrypted. Memory encryption is a **design, not implemented**; OD-MB-4 stays open and blocks real data. KEK rotation not implemented. | `docs/DATA_AT_REST.md` |
 | HARD-ISO-1 | Application-level RCE blast radius: phased isolation ADR, **proposed only**. OD-A1 (a) remains the accepted residual for the pilot; multi-user real data stays blocked. | `docs/ADR_MULTI_USER_ISOLATION.md` |
+| HARD-AUD-1 | (2026-12-09) The device channel audits every connection it refuses before a valid hello: `device.channel.rejected` with resource `device_channel:hello_timeout` or `device_channel:invalid_hello` (malformed, oversized, not a hello, binary first frame). Nothing from the frame is stored. The socket is closed before the audit write; a failed write is logged, never raised. A client that disconnects before sending anything is not audited (no decision was made). Guard mutant M-AG256. | `server/gateway/routers/device_channel.py`, `tests/security_core/test_device_channel.py` |
 
 ## 3. Genuinely unresolved owner decisions
 

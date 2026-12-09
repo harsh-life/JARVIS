@@ -1514,6 +1514,11 @@ MUTANTS: tuple[Mutant, ...] = (
            '        await audit.record(actor=AuditActor.USER, action=AuditAction.STEP_UP_REQUIRED,',
            '        if False: await audit.record(actor=AuditActor.USER, action=AuditAction.STEP_UP_REQUIRED,',
            (*PY, "tests/integration/test_hardening_regressions.py")),
+    Mutant('M-AG256', "device channel: a connection refused before its hello is not audited",
+           'server/gateway/routers/device_channel.py',
+           '            await AuditLogger(db, request_id=uuid.uuid4()).record(',
+           '            if False: await AuditLogger(db, request_id=uuid.uuid4()).record(',
+           (*PY, "tests/security_core/test_device_channel.py")),
 )
 
 
