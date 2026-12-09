@@ -77,8 +77,16 @@ non-loopback `base_url`).
     connection never opened) — or a `reserved` row older than twice the
     longest workflow timeout plus a minute, whose holder died before sending —
     may be attempted again.
+  * **Fencing** (2026-11-28). Every (re-)reservation writes a fresh random
+    `holder` token, and every later write for the key must present it (the
+    `in_progress` claim also requires `state = 'reserved'`). If an attempt
+    stalls until its reservation goes stale and another attempt re-takes the
+    key, the original attempt's claim is refused, so it sends nothing; it is
+    told `outcome_uncertain`. Its late writes (`failed_before_send`, …) change
+    nothing, so it cannot reopen a key the new holder may already have sent.
+    Before this, those writes were unconditional and both attempts could send.
   * Concurrent duplicates: serialised in-process, and decided by the primary
-    key across processes — exactly one sends.
+    key and the holder token across processes — exactly one sends.
   * Survives restarts and has no eviction. Retention: rows are pruned 30 days
     after their last update (on the next reservation). A completed row keeps
     the bounded, untrusted workflow result (owner-private user data); no row
@@ -128,7 +136,9 @@ Unattended Agent-Factory runs cannot use it (`consequential` > the
 
 * `tests/execution/test_automation_n8n.py` — executor, capability, registry, config (39).
 * `tests/execution/test_automation_n8n_durability.py` — streamed response bounds, the durable
-  ledger across restarts, uncertain outcomes never retried, cross-instance concurrency, retention.
+  ledger across restarts, uncertain outcomes never retried, cross-instance concurrency, fencing of a
+  stalled attempt whose stale reservation was re-taken, retention. Guard mutants M-AG253…M-AG255
+  (`tests/tools/guard_mutations.py`) prove the fencing tests notice each part of the fence being removed.
 * `tests/integration/test_automation_n8n_e2e.py` — through the production
   composition root: confirm-before-run, no grant → nothing reaches n8n, scope
   narrowing, unpinned/malformed refusal, failure observation, no replay (6).

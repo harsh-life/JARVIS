@@ -1409,7 +1409,10 @@ class AutomationInvocationRow(Base):
 
     `result_content` is the bounded, untrusted workflow result for a completed
     call (owner-private user data; never an audit field, never a credential).
-    Retention: `docs/32_AUTOMATION_N8N.md` §4."""
+    `holder` is the current attempt's random fencing token: set on every
+    (re-)reservation, and every later write for the key must match it, so an
+    attempt whose stale reservation was re-taken cannot move the key or send.
+    It is not a credential. Retention: `docs/32_AUTOMATION_N8N.md` §4."""
 
     __tablename__ = "automation_invocations"
 
@@ -1422,6 +1425,9 @@ class AutomationInvocationRow(Base):
     result_content: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    # NULL only on rows written before the fencing migration; their holders
+    # were processes that a restart ended, so no live attempt can match them.
+    holder: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     __table_args__ = (
         CheckConstraint(
