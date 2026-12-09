@@ -164,7 +164,7 @@ def test_the_bootstrap_checks_every_prerequisite_before_changing_the_host():
     # A fresh Debian/Ubuntu host lacks git and python3-venv, and Ubuntu 22.04's
     # python3 is 3.10: the baseline bootstrap created the user and directories
     # and then died. The preflight must come before the first change.
-    text = (DEPLOY / "bootstrap.sh").read_text()
+    text = (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8")
     preflight = text.index("# 0. Preflight")
     assert preflight < text.index("useradd") and preflight < text.index("install -d")
     assert "sys.version_info < (3, 11)" in text and "import sys, venv, ensurepip" in text
@@ -173,7 +173,7 @@ def test_the_bootstrap_checks_every_prerequisite_before_changing_the_host():
 
 
 def test_the_bootstrap_shows_the_kek_only_on_a_terminal():
-    text = (DEPLOY / "bootstrap.sh").read_text()
+    text = (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8")
     block = text[text.index("# 5. The KEK"):text.index("# 5b.")]
     shown = block.index('"$(cat "$CRED_DIR/kek")"')
     assert block.rfind("if [ -t 1 ]; then", 0, shown) != -1
@@ -184,11 +184,11 @@ def test_a_local_model_needs_no_model_key_but_the_unit_always_loads_one():
     # LoadCredential= fails the unit when its file is missing (baseline:
     # 243/CREDENTIALS on a local-model host), so the bootstrap leaves an empty
     # placeholder and the start script exports the key only when non-empty.
-    assert "model_api_key:/etc/jarvis/credentials/model_api_key" in (DEPLOY / "jarvis.service").read_text()
-    bootstrap = (DEPLOY / "bootstrap.sh").read_text()
+    assert "model_api_key:/etc/jarvis/credentials/model_api_key" in (DEPLOY / "jarvis.service").read_text(encoding="utf-8")
+    bootstrap = (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8")
     assert 'if [ ! -e "$CRED_DIR/model_api_key" ]; then' in bootstrap
     assert '(umask 077; : > "$CRED_DIR/model_api_key")' in bootstrap
-    start = (DEPLOY / "jarvis-start.sh").read_text()
+    start = (DEPLOY / "jarvis-start.sh").read_text(encoding="utf-8")
     assert 'if [ -s "$CREDENTIALS_DIRECTORY/model_api_key" ]; then' in start
     assert 'if [ -s "$CREDENTIALS_DIRECTORY/superuser_token" ]; then' in start
 
@@ -197,9 +197,9 @@ def test_the_service_logs_with_level_and_logger_and_no_request_lines():
     import json
     import logging.config
 
-    start = (DEPLOY / "jarvis-start.sh").read_text()
+    start = (DEPLOY / "jarvis-start.sh").read_text(encoding="utf-8")
     assert '--log-config "$JARVIS_HOME/deploy/logging.json"' in start
-    config = json.loads((DEPLOY / "logging.json").read_text())
+    config = json.loads((DEPLOY / "logging.json").read_text(encoding="utf-8"))
     assert "%(levelname)s %(name)s" in config["formatters"]["journal"]["format"]
     assert config["loggers"]["hypermind"]["level"] == "INFO"
     assert config["loggers"]["uvicorn.access"] == {"level": "WARNING", "handlers": [], "propagate": False}
@@ -212,7 +212,7 @@ def test_the_service_logs_with_level_and_logger_and_no_request_lines():
 # ── F7: backup, restore and KEK rotation ───────────────────────────────────
 
 def test_the_backup_never_includes_credentials_and_says_so():
-    text = (DEPLOY / "backup.sh").read_text()
+    text = (DEPLOY / "backup.sh").read_text(encoding="utf-8")
     commands = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
     assert not any("credentials" in line for line in commands)
     assert 'echo "kek_included: no"' in text
@@ -221,14 +221,14 @@ def test_the_backup_never_includes_credentials_and_says_so():
     assert "for sub in mem0_storage vault vault_index; do" in text
     assert '-czf "$WORK/state.tar.gz" "${STATE_PARTS[@]}"' in text
     assert not any('tar -C "$STATE_DIR"' in line and line.rstrip().endswith(" .") for line in commands)
-    restore = (DEPLOY / "restore.sh").read_text()
+    restore = (DEPLOY / "restore.sh").read_text(encoding="utf-8")
     assert "for sub in mem0_storage vault vault_index; do" in restore   # the same three parts
     assert "umask 077" in text and 'install -d -m 0700 "$OUT"' in text
     assert 'chmod 0600 "$ARCHIVE.partial"' in text
 
 
 def test_the_restore_never_drops_or_overwrites():
-    text = (DEPLOY / "restore.sh").read_text()
+    text = (DEPLOY / "restore.sh").read_text(encoding="utf-8")
     assert "dropdb" not in text and "DROP " not in text.upper().replace("DROP AND RECREATE", "")
     assert "is not empty" in text                          # an empty database only
     assert "pre-restore-" in text                          # existing state moved aside
@@ -238,7 +238,7 @@ def test_the_restore_never_drops_or_overwrites():
 
 
 def test_kek_rotation_keeps_keys_off_command_lines():
-    text = (DEPLOY / "rotate-kek.sh").read_text()
+    text = (DEPLOY / "rotate-kek.sh").read_text(encoding="utf-8")
     assert 'HYPERMIND_KEK="$(cat "$KEK")" HYPERMIND_NEW_KEK="$(cat "$NEW")" \\' in text
     assert "-m server.composition.kek_rotate" in text
     assert 'mv -f "$NEW" "$KEK"' in text                   # atomic swap

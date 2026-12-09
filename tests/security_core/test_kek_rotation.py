@@ -41,7 +41,7 @@ def _write_config(path, database_url: str) -> str:
     import yaml
 
     config = make_test_config(database_url=database_url)
-    path.write_text(yaml.safe_dump(config.model_dump(mode="json", exclude_none=True)))
+    path.write_text(yaml.safe_dump(config.model_dump(mode="json", exclude_none=True)), encoding="utf-8", newline="\n")
     return str(path)
 
 
