@@ -41,10 +41,9 @@ jobs:
       matrix:
         # server  — core + dev: what every deployment runs.
         # memory  — + the pinned Mem0/Chroma/fastembed extras (off by default).
-        # browser-runtime — the hash-pinned Browser Use image lock. Known red
-        #   until browser-use itself is upgraded: 0.13.10 pins vulnerable
-        #   aiohttp/pillow/pypdf/mcp/anyio exactly (a separate, reviewed
-        #   runtime-image PR; see runtime/browser_use/Dockerfile).
+        # browser-runtime — the hash-pinned Browser Use image lock, whose
+        #   vulnerable transitive pins are replaced by
+        #   runtime/browser_use/overrides.txt (PR #71).
         target: [server, memory, browser-runtime]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
