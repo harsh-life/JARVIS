@@ -22,7 +22,10 @@ launcher (`launcher.py`) in the child just before it `exec`s the target, after
   Landlock also stops it ptracing anything outside the domain.
 * **seccomp**: creating a socket at all (`socket`, `io_uring_setup`) fails with
   `EPERM`, and so does any syscall made through a non-native ABI. Landlock does
-  not cover UDP or pathname Unix sockets; this closes both.
+  not cover UDP or pathname Unix sockets; this closes both. `setsid` fails with
+  `EPERM` too: `process.py`'s `ProcessTree` finds and ends a task's processes
+  by session, so a descendant that started its own session would outlive the
+  task's timeout and cleanup.
 
 The boundary is the kernel's, so it holds whatever the binary tries — the
 allow-list is policy (which programs), confinement is the boundary (what any of
@@ -70,9 +73,9 @@ _READ_WRITE_DEVICES = ("/dev/null",)
 _SYS_LANDLOCK_CREATE_RULESET = 444
 _SYS_LANDLOCK_ADD_RULE = 445
 _ARCHES = {
-    # machine: (AUDIT_ARCH_*, socket, io_uring_setup, has_x32)
-    "x86_64": (0xC000003E, 41, 425, True),
-    "aarch64": (0xC00000B7, 198, 425, False),
+    # machine: (AUDIT_ARCH_*, socket, io_uring_setup, setsid, has_x32)
+    "x86_64": (0xC000003E, 41, 425, 112, True),
+    "aarch64": (0xC00000B7, 198, 425, 157, False),
 }
 
 _LANDLOCK_CREATE_RULESET_VERSION = 1
@@ -167,7 +170,7 @@ def _handled_fs(abi: int) -> int:
 
 
 def _seccomp_program(machine: str) -> ctypes.Array:
-    arch, socket_nr, io_uring_nr, has_x32 = _ARCHES[machine]
+    arch, socket_nr, io_uring_nr, setsid_nr, has_x32 = _ARCHES[machine]
     # Built as a list with a symbolic DENY target, then jump offsets resolved:
     # a BPF jump is relative to the instruction after it.
     body: list[tuple[int, int | str, int | str, int]] = [
@@ -180,6 +183,9 @@ def _seccomp_program(machine: str) -> ctypes.Array:
     body += [
         (_BPF_JEQ_K, "deny", 0, socket_nr),
         (_BPF_JEQ_K, "deny", 0, io_uring_nr),
+        # A new session would take the process out of reach of ProcessTree's
+        # cleanup, which finds the tree by session ID: deny leaving it.
+        (_BPF_JEQ_K, "deny", 0, setsid_nr),
         (_BPF_RET_K, 0, 0, _SECCOMP_RET_ALLOW),
     ]
     deny_index = len(body)
