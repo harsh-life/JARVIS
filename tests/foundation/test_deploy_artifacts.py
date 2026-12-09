@@ -130,7 +130,13 @@ def test_the_start_script_binds_loopback_and_logs_no_request_lines():
     assert "0.0.0.0" not in text
 
 
-@pytest.mark.parametrize(("shell", "script"), [("sh", "jarvis-start.sh"), ("bash", "bootstrap.sh")])
+@pytest.mark.parametrize(("shell", "script"), [
+    ("sh", "jarvis-start.sh"),
+    ("bash", "bootstrap.sh"),
+    ("bash", "backup.sh"),
+    ("bash", "restore.sh"),
+    ("bash", "rotate-kek.sh"),
+])
 def test_the_scripts_parse(shell, script):
     if shutil.which(shell) is None:
         pytest.skip(f"{shell} not installed")
@@ -152,6 +158,91 @@ def test_the_bootstrap_never_puts_the_kek_on_a_command_line():
     for line in (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8").splitlines():
         if "as_jarvis" in line and "KEK" in line:
             assert "export HYPERMIND_KEK" in line, line
+
+
+def test_the_bootstrap_checks_every_prerequisite_before_changing_the_host():
+    # A fresh Debian/Ubuntu host lacks git and python3-venv, and Ubuntu 22.04's
+    # python3 is 3.10: the baseline bootstrap created the user and directories
+    # and then died. The preflight must come before the first change.
+    text = (DEPLOY / "bootstrap.sh").read_text()
+    preflight = text.index("# 0. Preflight")
+    assert preflight < text.index("useradd") and preflight < text.index("install -d")
+    assert "sys.version_info < (3, 11)" in text and "import sys, venv, ensurepip" in text
+    assert "python3.11-venv" in text                       # the Ubuntu 22.04 route is named
+    assert '"$PYTHON" -m venv' in text and "python3 -m venv" not in text
+
+
+def test_the_bootstrap_shows_the_kek_only_on_a_terminal():
+    text = (DEPLOY / "bootstrap.sh").read_text()
+    block = text[text.index("# 5. The KEK"):text.index("# 5b.")]
+    shown = block.index('"$(cat "$CRED_DIR/kek")"')
+    assert block.rfind("if [ -t 1 ]; then", 0, shown) != -1
+    assert block.count('$(cat "$CRED_DIR/kek")') == 1
+
+
+def test_a_local_model_needs_no_model_key_but_the_unit_always_loads_one():
+    # LoadCredential= fails the unit when its file is missing (baseline:
+    # 243/CREDENTIALS on a local-model host), so the bootstrap leaves an empty
+    # placeholder and the start script exports the key only when non-empty.
+    assert "model_api_key:/etc/jarvis/credentials/model_api_key" in (DEPLOY / "jarvis.service").read_text()
+    bootstrap = (DEPLOY / "bootstrap.sh").read_text()
+    assert 'if [ ! -e "$CRED_DIR/model_api_key" ]; then' in bootstrap
+    assert '(umask 077; : > "$CRED_DIR/model_api_key")' in bootstrap
+    start = (DEPLOY / "jarvis-start.sh").read_text()
+    assert 'if [ -s "$CREDENTIALS_DIRECTORY/model_api_key" ]; then' in start
+    assert 'if [ -s "$CREDENTIALS_DIRECTORY/superuser_token" ]; then' in start
+
+
+def test_the_service_logs_with_level_and_logger_and_no_request_lines():
+    import json
+    import logging.config
+
+    start = (DEPLOY / "jarvis-start.sh").read_text()
+    assert '--log-config "$JARVIS_HOME/deploy/logging.json"' in start
+    config = json.loads((DEPLOY / "logging.json").read_text())
+    assert "%(levelname)s %(name)s" in config["formatters"]["journal"]["format"]
+    assert config["loggers"]["hypermind"]["level"] == "INFO"
+    assert config["loggers"]["uvicorn.access"] == {"level": "WARNING", "handlers": [], "propagate": False}
+    for noisy in ("httpx", "httpcore"):                    # whole request URLs at INFO
+        assert config["loggers"][noisy]["level"] == "WARNING"
+    assert config["root"]["level"] == "WARNING"
+    logging.config.dictConfig({**config, "disable_existing_loggers": False})   # it loads
+
+
+# ── F7: backup, restore and KEK rotation ───────────────────────────────────
+
+def test_the_backup_never_includes_credentials_and_says_so():
+    text = (DEPLOY / "backup.sh").read_text()
+    commands = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+    assert not any("credentials" in line for line in commands)
+    assert 'echo "kek_included: no"' in text
+    # State is an allow-list of what restore.sh puts back — never the whole
+    # service HOME, which can hold a remote store's ~/.pgpass.
+    assert "for sub in mem0_storage vault vault_index; do" in text
+    assert '-czf "$WORK/state.tar.gz" "${STATE_PARTS[@]}"' in text
+    assert not any('tar -C "$STATE_DIR"' in line and line.rstrip().endswith(" .") for line in commands)
+    restore = (DEPLOY / "restore.sh").read_text()
+    assert "for sub in mem0_storage vault vault_index; do" in restore   # the same three parts
+    assert "umask 077" in text and 'install -d -m 0700 "$OUT"' in text
+    assert 'chmod 0600 "$ARCHIVE.partial"' in text
+
+
+def test_the_restore_never_drops_or_overwrites():
+    text = (DEPLOY / "restore.sh").read_text()
+    assert "dropdb" not in text and "DROP " not in text.upper().replace("DROP AND RECREATE", "")
+    assert "is not empty" in text                          # an empty database only
+    assert "pre-restore-" in text                          # existing state moved aside
+    assert "jarvis is running" in text                     # refuses a live service
+    assert "sha256sum --check" in text
+    assert 'grep -qx "kek_included: no"' in text
+
+
+def test_kek_rotation_keeps_keys_off_command_lines():
+    text = (DEPLOY / "rotate-kek.sh").read_text()
+    assert 'HYPERMIND_KEK="$(cat "$KEK")" HYPERMIND_NEW_KEK="$(cat "$NEW")" \\' in text
+    assert "-m server.composition.kek_rotate" in text
+    assert 'mv -f "$NEW" "$KEK"' in text                   # atomic swap
+    assert "if [ -t 1 ]; then" in text
 
 
 # ── F5: the proxies expose exactly the server's public surface ─────────────
