@@ -55,6 +55,7 @@ import contextlib
 import dataclasses
 import errno
 import hashlib
+import importlib.util
 import json
 import logging
 import os
@@ -68,11 +69,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping, Sequence
 
-try:
-    import resource
-except ImportError:  # not a POSIX host (Windows): no rlimits — see posix_process_controls_missing
-    resource = None  # type: ignore[assignment]
-
 from server.execution import confinement
 from server.execution.break_glass import BreakGlassClaim, BreakGlassLookup, InvocationOutcome
 from shared.schemas.execution import ExecutionError, ExecutionErrorCode, ExecutionResult
@@ -84,19 +80,21 @@ def posix_process_controls_missing() -> str | None:
     """What this host lacks of the POSIX process controls every child relies
     on, or None on a POSIX host.
 
-    A child is started by fork/exec with a `preexec_fn` that sets its rlimits
-    (and, when confined, applies Landlock/seccomp), in its own session, and is
-    reaped by killing its whole process group. Windows has none of these: no
-    `resource`, no `preexec_fn`, no process groups. `run` refuses on such a
-    host before anything is claimed or spawned. A child never runs without
-    the limits this module promises, and the break-glass path is no exception.
+    A child is spawned (no `preexec_fn`) as `launcher.py` in its own session,
+    with its spec and status pipes passed by descriptor (`pass_fds`); the
+    launcher applies the rlimits (`resource`) and, when confined, Landlock and
+    seccomp, then execs the target. The tree is ended through its process
+    group/session. Windows has none of these: no `pass_fds`/`start_new_session`,
+    no `resource`, no process groups. `run` refuses on such a host before
+    anything is claimed or spawned, so a child never runs without the limits
+    this module promises, and the break-glass path is no exception.
     """
 
     missing = []
     if os.name != "posix":
-        missing.append("fork/exec with preexec_fn")
-    if resource is None:
-        missing.append("rlimits (the resource module)")
+        missing.append("POSIX spawn with pass_fds and start_new_session")
+    if importlib.util.find_spec("resource") is None:
+        missing.append("rlimits (the resource module, used by the launcher)")
     if not (hasattr(os, "killpg") and hasattr(os, "getpgid")):
         missing.append("process groups (os.killpg)")
     return ", ".join(missing) or None
