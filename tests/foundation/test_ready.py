@@ -122,6 +122,8 @@ def test_a_local_primary_has_no_budget_or_allow_list_preconditions():
     "http://127.8.9.10:8000",
     "http://localhost:8000",
     "http://[::1]:8000",
+    "http://jarvis.localhost:8000",   # RFC 6761 §6.3: always loopback
+    "http://test.invalid",            # RFC 6761 §6.4: never resolves, reaches nothing
 ])
 def test_https_or_loopback_base_urls_start(base_url):
     assert deployment_problems(make_test_config(server={"base_url": base_url})) == []
@@ -133,6 +135,10 @@ def test_https_or_loopback_base_urls_start(base_url):
     "http://0.0.0.0:8000",
     "http://jarvis.local:8000",
     "http://localhost.example.test",  # not loopback, whatever the name says
+    "http://jarvis.test:8000",        # reserved, but a LAN resolver can answer for it
+    "http://jarvis.example:8000",
+    "http://localhost.evil.example",
+    "http://invalid.example.com",
     "ftp://jarvis.example.test",
 ])
 def test_a_plain_http_base_url_off_loopback_does_not_start(base_url):

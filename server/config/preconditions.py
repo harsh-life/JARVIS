@@ -63,13 +63,21 @@ def remotely_exposed(config: AppConfig) -> bool:
     return not (_is_local_name(config.server.host) and _is_local_name(urlsplit(config.server.base_url).hostname))
 
 
-def _is_loopback_host(host: str | None) -> bool:
+def _plain_http_stays_on_this_machine(host: str | None) -> bool:
+    """Whether plain http to `host` cannot cross a network: loopback addresses,
+    `localhost` and `*.localhost` (RFC 6761 §6.3: always loopback), or
+    `*.invalid` (RFC 6761 §6.4: never resolves, so nothing is reached at all).
+    Deliberately narrower than `_is_local_name`: `.test` and `.example` names
+    are not routable on the internet but a LAN resolver can answer for them,
+    so http to them could carry credentials across that LAN."""
+
     if not host:
         return False
-    if host.lower() == "localhost":
+    name = host.strip("[]").lower().rstrip(".")
+    if name in {"localhost", "invalid"} or name.endswith((".localhost", ".invalid")):
         return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        return ipaddress.ip_address(name).is_loopback
     except ValueError:
         return False
 
@@ -78,7 +86,7 @@ def transport_problems(config: AppConfig) -> list[str]:
     parts = urlsplit(config.server.base_url)
     if parts.scheme == "https":
         return []
-    if parts.scheme == "http" and _is_loopback_host(parts.hostname):
+    if parts.scheme == "http" and _plain_http_stays_on_this_machine(parts.hostname):
         return []
     return [
         "server.base_url must be https:// unless it is this machine's loopback "
