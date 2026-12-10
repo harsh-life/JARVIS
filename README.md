@@ -80,7 +80,9 @@ The model only **proposes**. A deterministic rule engine says yes or no, and ris
 <td width="50%" valign="top">
 
 ### 🧾 You see exactly what you approve
-A confirmation card shows the real tool, operation, file and arguments, not a vague "JARVIS wants to do something". The approval token works **once**, for **that** action only.
+<img src="docs/images/android/approval-card-closeup.png" alt="Approval card on the Android app showing the exact workflow and inputs" width="100%">
+
+A confirmation card shows the real tool, operation and arguments, not a vague "JARVIS wants to do something". The approval token works **once**, for **that** action only.
 
 </td>
 </tr>
@@ -481,7 +483,34 @@ More in [docs/CHARACTER_DESKTOP_PROPOSAL.md](docs/CHARACTER_DESKTOP_PROPOSAL.md)
 
 ## Android app
 
-The Kotlin app in [`android/`](android/) is where you submit tasks, see confirmation cards and run on-device actions. Its wire format comes from a shared contract module (`:contract`), so the phone and server can't drift apart. Its app icon is the same character.
+The Kotlin app in [`android/`](android/) is your **remote control** for JARVIS: you ask, it shows what's happening, and you approve or decline risky steps with one tap.
+
+**A task, start to finish:**
+
+| 1 · Ask | 2 · Approve the exact action | 3 · Done |
+|---|---|---|
+| <img src="docs/images/android/home.png" alt="Tasks tab with the Ask JARVIS box" width="240"> | <img src="docs/images/android/approval-card.png" alt="Approval card showing workflow id and inputs" width="240"> | <img src="docs/images/android/task-done.png" alt="Task finished with the result shown" width="240"> |
+| Type or **Speak** a request in the *Tasks* tab. The status ring shows the connection state. | The task pauses. The card lists the action, tool and inputs, plus when the approval expires. | One approval runs exactly one action. The result appears below, and can be read aloud. |
+
+**The other tabs:**
+
+| This phone | App permissions | Settings |
+|---|---|---|
+| <img src="docs/images/android/this-phone.png" alt="This phone tab: server, push wake, accessibility and notification access" width="240"> | <img src="docs/images/android/app-permissions.png" alt="App permissions tab: per-app switches" width="240"> | <img src="docs/images/android/settings.png" alt="Settings tab with the character preview" width="240"> |
+| The server connection and the Android permissions JARVIS uses, each **off** until you turn it on. | **Per-app switches** (read the screen, tap and type, screenshots). Turning one off stops it at once. Turning one on also needs the server to record your consent. | The floating status bubble, *Remove this phone* (asks to confirm first) and, in debug builds, a preview of every face. |
+
+**The same character, on the phone** (the face follows JARVIS's activity, just like the desktop one):
+
+![The seven faces on the Android app](docs/images/android/faces.png)
+
+**How it's built:**
+
+- **Kotlin + Jetpack Compose** UI in `android/app`.
+- **A shared wire contract** (`android/contract`, plain Kotlin) tested against the same sample files as the server (`shared/android/`), so the phone and server can't drift apart.
+- **A device-side guard:** even an action the server approved is checked again on the phone before it runs, against your per-app switches.
+- **Brand icons rendered at build time** from `assets/character/default/satisfied.png`, so no copied art lives in `android/`.
+
+<sub>Screenshots are from the Android emulator. *This phone*, *App permissions* and *Settings* were captured on 10 Dec 2026 from a build with the same Android code as `main`. The server address is hidden. The task flow was captured on 27 Nov 2026 during an end-to-end test against a live server, using the off-by-default n8n test workflow `jarvis.echo`.</sub>
 
 ```bash
 cd android
