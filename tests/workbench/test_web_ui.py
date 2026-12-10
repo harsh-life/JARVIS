@@ -6,6 +6,7 @@ strings, and no authorization logic in the page."""
 from __future__ import annotations
 
 import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 from server.gateway.web_ui import SECURITY_HEADERS, WEB_ROOT
@@ -20,12 +21,48 @@ def test_the_client_exists_and_is_plain_files():
     assert not (WEB_ROOT / "package.json").exists() and not (WEB_ROOT / "node_modules").exists()
 
 
+class _InlineContent(HTMLParser):
+    """Finds inline script, style and event handlers the way a browser
+    tokenizes them: tag and attribute names are case-insensitive, and an end
+    tag may carry whitespace or junk (`</SCRIPT >`, `</script foo>`)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.in_script = False
+        self.script_text: list[str] = []
+        self.style_tags = 0
+        self.style_attrs: list[str] = []
+        self.handlers: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        # HTMLParser lower-cases tag and attribute names.
+        if tag == "script":
+            self.in_script = True
+        if tag == "style":
+            self.style_tags += 1
+        for name, _ in attrs:
+            if name == "style":
+                self.style_attrs.append(tag)
+            if name.startswith("on"):
+                self.handlers.append(f"{tag}[{name}]")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script":
+            self.in_script = False
+
+    def handle_data(self, data: str) -> None:
+        if self.in_script:
+            self.script_text.append(data)
+
+
 def test_no_inline_script_or_style_and_no_other_origin():
     html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
-    for tag in re.findall(r"<script\b[^>]*>(.*?)</script>", html, flags=re.S):
-        assert tag.strip() == "", "inline script"
-    assert "<style" not in html and " style=" not in html
-    assert not re.search(r"\son[a-z]+=", html), "inline event handler"
+    found = _InlineContent()
+    found.feed(html)
+    found.close()
+    assert "".join(found.script_text).strip() == "", "inline script"
+    assert found.style_tags == 0 and not found.style_attrs, f"inline style: {found.style_attrs}"
+    assert not found.handlers, f"inline event handler: {found.handlers}"
     for path in FILES:
         text = path.read_text(encoding="utf-8")
         assert not re.search(r"https?://", text), f"{path.name} references another origin"
