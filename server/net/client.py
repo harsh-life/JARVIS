@@ -189,6 +189,9 @@ class EgressClient:
                 # makes IP pinning safe rather than a way to quietly accept
                 # a certificate for the wrong name.
                 context = ssl.create_default_context()
+                # Python >= 3.10 already refuses TLS 1.0/1.1 here; stated so
+                # the floor does not depend on the interpreter or OpenSSL policy.
+                context.minimum_version = ssl.TLSVersion.TLSv1_2
                 sock = context.wrap_socket(raw_sock, server_hostname=target.host)
 
             payload = _build_request(method, target.host, path_and_query, body)
