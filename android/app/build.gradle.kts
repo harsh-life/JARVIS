@@ -600,8 +600,8 @@ val checkReleaseConfiguration by tasks.registering {
         ReleaseAppLinkHost.problem(host)?.let {
             throw GradleException(
                 "Release refused: -P${ReleaseAppLinkHost.PROPERTY}${host?.let { h -> "=\"$h\"" } ?: ""} $it.\n" +
-                    "A release must carry the server's stable public hostname (server.base_url), or its " +
-                    "browser sign-in cannot return to the app. Debug builds accept any host. " +
+                    "A release must carry the server's stable public hostname (the host of its base_url), " +
+                    "or its browser sign-in cannot return to the app. Debug builds accept any host. " +
                     "See docs/ANDROID_RELEASE.md.",
             )
         }
