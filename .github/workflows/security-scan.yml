@@ -69,12 +69,28 @@ jobs:
         # chromadb.PersistentClient in server/memory/mem0_provider.py and
         # server/vault/index.py — and never starts that server. Remove an
         # entry when chromadb ships a fix, or if a Chroma server is ever run.
+        # Ignored, checked against the code (2026-12-12): orjson 3.13.0
+        # advisories PYSEC-2026-4403 (loads key collision), -4404 and -4406
+        # (dumps heap overflows) and -4405 (loads use-after-free). No fixed
+        # orjson exists; together they cover every release since 3.5.0.
+        # orjson is in the memory set only through chromadb, which uses it
+        # only in its HTTP server and client (chromadb/server/fastapi,
+        # chromadb/api/*fastapi*, base_http_client); JARVIS imports it
+        # nowhere. Instrumented embedded PersistentClient operations
+        # (create, add, filtered query, get, update, upsert, delete, count,
+        # list) made zero orjson calls. Remove these entries when orjson
+        # ships a fix, or if JARVIS ever runs a Chroma server or client, or
+        # calls orjson itself.
         run: >-
           python -m pip_audit --skip-editable
           --ignore-vuln PYSEC-2026-311
           --ignore-vuln PYSEC-2026-3813
           --ignore-vuln PYSEC-2026-3814
           --ignore-vuln PYSEC-2026-3815
+          --ignore-vuln PYSEC-2026-4403
+          --ignore-vuln PYSEC-2026-4404
+          --ignore-vuln PYSEC-2026-4405
+          --ignore-vuln PYSEC-2026-4406
 
       - name: Audit the browser-runtime lock
         if: matrix.target == 'browser-runtime'
