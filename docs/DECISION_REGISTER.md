@@ -1034,6 +1034,19 @@ preserved in its docstring; rows re-measured contained after retirement).
 | HARD-AUD-1 | (2026-12-09) The device channel audits every connection it refuses before a valid hello: `device.channel.rejected` with resource `device_channel:hello_timeout` or `device_channel:invalid_hello` (malformed, oversized, not a hello, binary first frame). Nothing from the frame is stored. The socket is closed before the audit write; a failed write is logged, never raised. A client that disconnects before sending anything is not audited (no decision was made). Guard mutant M-AG256. | `server/gateway/routers/device_channel.py`, `tests/security_core/test_device_channel.py` |
 | HARD-EXEC-5 | (2026-12-09) The confinement seccomp filter denies `setsid` (x86_64 112, aarch64 157) with `EPERM`, so a confined descendant cannot leave the task's session and escape the session-based tree cleanup. Reproduced on Linux (kernel 7.0, Landlock ABI 8): with the deny removed, a forked descendant left the session and survived the timeout; with it, the call is refused and the descendant is ended. Break-glass (unconfined) is unchanged and keeps the limit. | `server/execution/confinement.py`, `tests/execution/test_process_tree.py`, `tests/execution/test_process_confinement.py` |
 
+## 2Q. Android release gate and ABI support (2026-12-12)
+
+A static scan of the release APK (REA, 2026-12-12) showed that `assembleRelease` succeeded
+without `-Pjarvis.appLinkHost` and shipped the `app-link-host.invalid` placeholder: a build
+that looked valid with a broken sign-in path. The debug test build carried a quick-tunnel
+host. The mechanics are in `docs/ANDROID_RELEASE.md`.
+
+| ID | Decision | Where |
+|---|---|---|
+| REL-AND-1 | (implementation fact) A release cannot be packaged (APK or bundle) unless `-Pjarvis.appLinkHost` passes `ReleaseAppLinkHost`: a bare, lowercase FQDN that is not an IP, not a reserved/non-production name (`.invalid`, `.test`, `.localhost`, `.local`, `example.*`, …) and not a throwaway tunnel or wildcard-DNS host (`trycloudflare.com`, ngrok, `nip.io`, …). It fails before compilation. Debug builds accept any host. CI checks the rule tables and that a hostless release is refused. | `android/app/build.gradle.kts`, `.github/workflows/ci.yml` |
+| REL-AND-2 | (implementation fact) An APK is release-ready only after `verifyRelease`: the operator's key (passwords from the environment only; a partial configuration is refused), `apksigner` verification with one non-debug signer and v2/v3, and the shipped manifest's App Link hosts re-checked. It writes a release record (APK SHA-256, signer certificate SHA-256 in `sha256_cert_fingerprints` form, schemes, hosts, commit), kept with the static-analysis report of the same APK. An unsigned release APK is for static analysis only. | `android/app/build.gradle.kts`, `docs/ANDROID_RELEASE.md` §3–4 |
+| OD-AND-ABI-1 | **OWNER DECISION, ratified 2026-12-12.** The supported Android ABIs are `arm64-v8a`, `armeabi-v7a` and `x86_64`. 32-bit `x86` is **not supported** for the animated character: the app still installs and runs there (other libraries ship `x86`), and the character keeps its static images through `RigNative`'s fallback. Why: no target device is 32-bit x86, the fallback is graceful and nothing security-relevant depends on the rig, and another target would add a Rust/NDK build and CI time for no user. Reversing it means adding the `i686-linux-android` target to `rigAbis` and CI. | `docs/PLATFORM_SUPPORT.md`, `docs/CHARACTER_RIG.md` §3 |
+
 ## 3. Genuinely unresolved owner decisions
 
 | ID | Question | Why it is the owner's |

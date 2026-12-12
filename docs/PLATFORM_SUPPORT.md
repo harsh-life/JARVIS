@@ -16,6 +16,22 @@ weaker mechanism under the same name.
 
 WSL2 is a Linux host for these purposes.
 
+## Android client ABIs
+
+| ABI | Supported | Animated character (`libjarvis_rig.so`) |
+|---|---|---|
+| `arm64-v8a` | **Yes** — phones and tablets | Yes |
+| `armeabi-v7a` | **Yes** — older 32-bit ARM phones | Yes |
+| `x86_64` | **Yes** — emulators, Chromebooks, x86_64 devices | Yes |
+| `x86` (32-bit) | **Not supported** (OD-AND-ABI-1, owner decision 2026-12-12, `docs/DECISION_REGISTER.md` §2Q) | **No** — static images |
+
+On 32-bit `x86` the APK still installs and runs, because other libraries in it ship `x86`,
+but the character's native library is not built for it. `RigNative` catches the missing
+library and the character keeps its static images (`docs/CHARACTER_RIG.md` §3). This is the
+intended fallback, not a defect, and nothing security-relevant depends on the rig. Adding
+`x86` would mean another Rust target and NDK triple in `rigAbis` (`android/app/build.gradle.kts`)
+and in CI. Release builds and their checks are `docs/ANDROID_RELEASE.md`.
+
 ## Platform limitations of the protected operations
 
 The Windows refusals are asserted by `tests/execution/test_platform_support.py`,

@@ -56,7 +56,8 @@ All of it sits under `presentation/character/` and imports nothing outside it
 ## 3. Native side
 
 - **ABIs:** arm64-v8a, armeabi-v7a, x86_64 (NDK `27.2.12479018`, API 24). Other ABIs have no
-  library, so they fall back.
+  library, so they fall back. 32-bit x86 is not a supported ABI for the character
+  (OD-AND-ABI-1, owner decision 2026-12-12; `docs/PLATFORM_SUPPORT.md`).
 - **Ownership:** `nativeCreate` returns a boxed rig as a handle. `NativeRigRuntime.close()` frees it
   exactly once; any later call throws. Only primitive arrays cross JNI: no strings, objects, global
   references or callbacks are kept. Array lengths are checked before every write, and panics are

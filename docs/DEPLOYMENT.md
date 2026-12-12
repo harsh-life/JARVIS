@@ -68,7 +68,10 @@ redirect URI and the Android App Link both need a stable HTTPS hostname.
 5. In `/etc/jarvis/config.yaml` set the same host in `server.base_url` and
    `android.app_links.base_url`, the client id in `security.oidc.client_id`,
    and the APK signing certificate's SHA-256 in
-   `android.app_links.sha256_cert_fingerprints` (public values).
+   `android.app_links.sha256_cert_fingerprints` (public values). Take it from
+   the release record `verifyRelease` writes (`signer_certificate_sha256`), and
+   build the APK with this same host (`-Pjarvis.appLinkHost`): a release build
+   refuses to package without it (`docs/ANDROID_RELEASE.md`).
 
 ## 3. Bootstrap (F2)
 

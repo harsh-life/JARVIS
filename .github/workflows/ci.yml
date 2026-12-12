@@ -299,6 +299,19 @@ jobs:
         # if the table and the artifact differ).
         run: ./gradlew --no-daemon :contract:test :app:testDebugUnitTest
 
+      - name: Release gate (docs/ANDROID_RELEASE.md, REL-AND-1)
+        # The App Link host rules against their tables, then the gate itself: a release
+        # without a production host must be refused before anything is compiled.
+        run: |
+          ./gradlew --no-daemon :app:verifyReleaseGateRules
+          for host in "" app-link-host.invalid ci.trycloudflare.com; do
+            args=(); [ -n "$host" ] && args=("-Pjarvis.appLinkHost=$host")
+            if ./gradlew --no-daemon :app:assembleRelease "${args[@]}" > gate.log 2>&1; then
+              echo "a release was packaged with appLinkHost='$host'"; exit 1
+            fi
+            grep -q "Release refused: -Pjarvis.appLinkHost" gate.log || { cat gate.log; exit 1; }
+          done
+
       - name: Build and Android lint
         run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
 
