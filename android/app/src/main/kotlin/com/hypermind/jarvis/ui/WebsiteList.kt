@@ -22,9 +22,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** [WebsiteList], as the server keeps it. */
+/**
+ * [WebsiteList], as the server keeps it. Read again whenever [changed] does: the
+ * question can be answered while this list is on screen, and it must not go on
+ * saying "None" about a site just allowed.
+ */
 @Composable
-fun Websites(approved: ApprovedSites) {
+fun Websites(
+    approved: ApprovedSites,
+    changed: Any?,
+) {
     val scope = rememberCoroutineScope()
     var sites by remember { mutableStateOf(emptyList<String>()) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -34,7 +41,7 @@ fun Websites(approved: ApprovedSites) {
         if (listed != null) sites = listed
         status = if (listed == null) WEBSITES_UNREACHED else null
     }
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(changed) { load() }
     WebsiteList(sites, status) { site ->
         scope.launch {
             if (withContext(Dispatchers.IO) { approved.remove(site) }) load() else status = WEBSITES_UNREACHED

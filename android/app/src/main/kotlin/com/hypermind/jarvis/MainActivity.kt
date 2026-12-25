@@ -342,7 +342,8 @@ class MainActivity : FragmentActivity() {
                 DeviceStatusPanel(presentation.deviceContext) { action -> onUserAction(graph, action) }
             }
             TAB_PERMISSIONS -> {
-                Websites(remember { ApprovedSites(graph::api) { graph.sessions.accessToken().first } })
+                val task by graph.taskTracker.snapshot.collectAsState()
+                Websites(remember { ApprovedSites(graph::api) { graph.sessions.accessToken().first } }, task)
                 Grid(app)
             }
             else -> {
