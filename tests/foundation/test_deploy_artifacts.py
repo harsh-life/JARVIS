@@ -201,6 +201,15 @@ def test_every_locked_package_has_a_hash():
     assert all("--hash=sha256:" in entry for entry in entries)
 
 
+def test_no_locked_version_depends_on_the_python_version():
+    # The pip of Ubuntu 22.04's Python 3.11.0rc1 reads a release candidate as
+    # neither below nor above any version, so a package locked once per Python
+    # would be left out there. (Emscripten is not a server.)
+    lock = (DEPLOY / "requirements.lock").read_text(encoding="utf-8")
+    entries = re.findall(r"(?m)^[a-z0-9][^\n]*", lock)
+    assert [e for e in entries if "python_" in e.replace("platform_python_", "") and "emscripten" not in e] == []
+
+
 def test_the_bootstrap_installs_only_from_the_lock():
     text = (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8")
     installs = [line.strip() for line in text.splitlines() if "/pip\" install" in line]
