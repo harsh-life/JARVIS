@@ -16,6 +16,7 @@ from server.composition.secret_context import key_provider_for
 from server.config.schema import AppConfig
 from server.execution.android import DeviceTransport
 from server.execution.automation import InputField, InvocationLedger, N8nWorkflowExecutor, PinnedWorkflow
+from server.execution.darwin_jobs import DarwinJobRunner, DarwinServer
 from server.tools.device_vision import ScreenshotVision
 from server.execution.break_glass import BreakGlassLookup
 from server.execution.process import ConstrainedProcessExecutor
@@ -25,6 +26,7 @@ from server.tools.platforms import (
     android_app_interact_tool,
     android_device_read_tool,
     automation_workflow_tool,
+    darwin_jobs_tool,
     file_read_tool,
     file_write_tool,
     net_request_tool,
@@ -115,6 +117,14 @@ def build_execution_tools(
     automation = build_automation_executor(config, ledger=automation_ledger)
     if automation is not None:
         tools.append(automation_workflow_tool(automation))
+    darwin = config.compute.darwin
+    if darwin.enabled:  # docs/34: no tool at all otherwise
+        tools.append(darwin_jobs_tool(DarwinJobRunner(
+            DarwinServer(host=darwin.host, port=darwin.port, user=darwin.user,
+                         identity_file=darwin.identity_file, known_hosts_file=darwin.known_hosts_file,
+                         timeout_seconds=darwin.timeout_seconds),
+            jobs=darwin.jobs,
+        )))
     return tools
 
 

@@ -68,6 +68,8 @@ AGENT_DELETE_CAPABILITY = "agent.delete"
 # [PROPOSAL — NOT CANONICAL UNTIL RATIFIED] OD-AUTO-1 (docs/32_AUTOMATION_N8N.md).
 AUTOMATION_WORKFLOW_CAPABILITY = "automation.workflow"
 RUN_WORKFLOW_OPERATION = "run_workflow"
+# [PROPOSAL — NOT CANONICAL UNTIL RATIFIED] OD-COMP-1 (docs/34_DARWIN_JOBS.md).
+COMPUTE_JOBS_CAPABILITY = "compute.jobs"
 
 
 class UnknownCapability(Exception):
@@ -342,6 +344,24 @@ def _registry() -> Mapping[str, CapabilityDefinition]:
             ),
             operations=MappingProxyType({RUN_WORKFLOW_OPERATION: RiskCategory.CONSEQUENTIAL}),
             scope_keys=frozenset({"workflow_id"}),
+        ),
+        # [PROPOSAL] OD-COMP-1: DARWIN's fixed batch jobs on the operator's job
+        # server. Reading is automatic. Starting one occupies that machine for up
+        # to hours, and cancelling one throws its work away, so both are confirmed.
+        CapabilityDefinition(
+            name=COMPUTE_JOBS_CAPABILITY,
+            description=(
+                "See, start and cancel the fixed jobs of the operator's DARWIN job server; "
+                "the user confirms every start and cancel (docs/34)."
+            ),
+            operations=MappingProxyType({
+                "overview": RiskCategory.LOW_READ,
+                "job_status": RiskCategory.LOW_READ,
+                "job_logs": RiskCategory.LOW_READ,
+                "submit_job": RiskCategory.CONSEQUENTIAL,
+                "cancel_job": RiskCategory.CONSEQUENTIAL,
+            }),
+            scope_keys=frozenset(),
         ),
     )
     return MappingProxyType({d.name: d for d in definitions})
