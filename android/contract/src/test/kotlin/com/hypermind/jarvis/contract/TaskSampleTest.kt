@@ -94,6 +94,19 @@ class TaskSampleTest {
     }
 
     @Test
+    fun `only a read is described as one`() {
+        fun pending(name: String) = (view(name) as TaskView.NeedsConfirmation).pending
+        val page = pending("awaiting_web_read")
+        assertEquals(ConfirmationText.ReadKind.WEB_PAGE, ConfirmationText.readKind(page))
+        val app = ConfirmationText.readKind(pending("awaiting_protected_read"))
+        assertEquals(ConfirmationText.ReadKind.PRIVATE_APP, app)
+        assertNull(ConfirmationText.readKind(page.copy(operation = "post")))
+        assertNull(ConfirmationText.readKind(page.copy(riskCategory = RiskCategory.HIGH_IRREVERSIBLE)))
+        assertNull(ConfirmationText.readKind(pending("awaiting_confirmation")))
+        assertNull(ConfirmationText.readKind(pending("awaiting_step_up")))
+    }
+
+    @Test
     fun `reading a payment app says so and asks for step-up`() {
         val screen =
             ConfirmationText.of((view("awaiting_protected_read") as TaskView.NeedsConfirmation).pending)

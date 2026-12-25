@@ -211,6 +211,17 @@ object ConfirmationText {
         pending.operation in APP_READS &&
             pending.riskCategory in setOf(RiskCategory.CONSEQUENTIAL, RiskCategory.HIGH_IRREVERSIBLE)
 
+    /** What approving would only read; `null` for anything that acts. */
+    enum class ReadKind { PRIVATE_APP, WEB_PAGE }
+
+    fun readKind(pending: PendingAction): ReadKind? =
+        when {
+            isProtectedRead(pending) -> ReadKind.PRIVATE_APP
+            pending.riskCategory == RiskCategory.HIGH_IRREVERSIBLE -> null
+            pending.capability == "net.request" && pending.operation == "get" -> ReadKind.WEB_PAGE
+            else -> null
+        }
+
     private val APP_READS = setOf("read_screen", "read_screen_element", "read_notification")
 
     fun of(pending: PendingAction): Screen {

@@ -25,8 +25,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,6 +76,7 @@ import com.hypermind.jarvis.ui.InstalledApps
 import com.hypermind.jarvis.ui.PanelContent
 import com.hypermind.jarvis.ui.RemovePhoneButton
 import com.hypermind.jarvis.ui.RunOfferCard
+import com.hypermind.jarvis.ui.SectionTabs
 import com.hypermind.jarvis.ui.SecureTouch
 import com.hypermind.jarvis.ui.SiteAnswers
 import com.hypermind.jarvis.ui.StatusHeader
@@ -314,11 +313,7 @@ class MainActivity : FragmentActivity() {
         SiteQuestion(app)
         // The one status line, on every tab (docs/23 §7).
         StatusHeader(presentation) { action -> onUserAction(graph, action) }
-        TabRow(selectedTabIndex = tab) {
-            TABS.forEachIndexed { index, title ->
-                Tab(selected = tab == index, onClick = { tab = index }, text = { Text(title) })
-            }
-        }
+        SectionTabs(TABS, tab) { tab = it }
         when (tab) {
             TAB_TASKS -> TaskSurface(app)
             TAB_AGENTS -> AgentsSurface(app) { tab = TAB_TASKS }
@@ -703,7 +698,7 @@ class MainActivity : FragmentActivity() {
     }
 
     companion object {
-        private val TABS = listOf("Tasks", "Agents", "This phone", "App permissions", "Settings")
+        internal val TABS = listOf("Tasks", "Agents", "This phone", "App permissions", "Settings")
         private const val TAB_TASKS = 0
         private const val TAB_AGENTS = 1
         private const val TAB_PHONE = 2

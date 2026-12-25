@@ -71,6 +71,8 @@ class ThoughtCloudTest {
         show()
         compose.onNodeWithTag(THOUGHT_TAG).assertIsDisplayed()
         compose.onNodeWithText("url: \"$url\"").assertIsDisplayed()
+        // The phone's own clock, not the server's raw timestamp.
+        compose.onNodeWithText("2026-12-25T", substring = true).assertDoesNotExist()
         compose.onNodeWithText(choice.everyTime).performClick()
         compose.onNodeWithText(choice.once).performClick()
         compose.onNodeWithText(choice.decline).performClick()

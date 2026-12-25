@@ -137,6 +137,21 @@ class PresenterTest {
     }
 
     @Test
+    fun `the status line calls a read a read, and an action an action`() {
+        fun detail(name: String) = PresentationText.of(present(TaskSnapshot.Known(sample(name)))).detail.orEmpty()
+        val payment = detail("awaiting_protected_read")
+        assertTrue(payment, payment.startsWith("This reads private information from an app."))
+        assertTrue(payment, payment.contains("verify it is you"))
+        val page = detail("awaiting_web_read")
+        assertTrue(page, page.contains("Check the address first"))
+        for (read in listOf(payment, page)) {
+            assertFalse(read, read.contains("undone") || read.contains("on your behalf"))
+        }
+        assertTrue(detail("awaiting_confirmation").contains("acts on your behalf"))
+        assertTrue(detail("awaiting_step_up").contains("cannot be undone"))
+    }
+
+    @Test
     fun `a blocked step-up keeps the action pending and says why`() {
         val pending = (sample("awaiting_step_up") as TaskView.NeedsConfirmation).pending
         for ((result, kind) in listOf(

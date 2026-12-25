@@ -95,6 +95,7 @@ object Presenter {
     ) = PresentationState(
         TaskPhase.WAITING_FOR_CONFIRMATION,
         riskTierPending = pending.riskCategory,
+        readPending = ConfirmationText.readKind(pending),
         stepUpRequired = ConfirmationText.of(pending).needsStepUp,
         deviceContext = context,
         canCancel = true,
