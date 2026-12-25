@@ -1,4 +1,4 @@
-"""The DARWIN job runner as an execution target (docs/34_DARWIN_JOBS.md, [PROPOSAL] OD-COMP-1).
+"""The DARWIN job runner as an execution target (docs/34_DARWIN_JOBS.md, OD-COMP-1).
 
     agent proposes → Track B authorizes (capability, tier, confirmation) →
     **this module executes** → DARWIN's server runs one of its fixed jobs

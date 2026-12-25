@@ -1,8 +1,7 @@
 # 34 — DARWIN's job server: an execution target, never an authority
 
-> **[PROPOSAL — NOT CANONICAL UNTIL RATIFIED]** — owner decision **OD-COMP-1** (§7).
-> The owner asked for the connection on 2026-12-25. It is built **off by default**
-> (`compute.darwin.enabled: false`), and nothing in the runtime depends on it.
+> **Ratified by the owner on 2026-12-25** (OD-COMP-1 and OD-COMP-2, §7). It is
+> **off by default** (`compute.darwin.enabled: false`), and nothing in the runtime depends on it.
 
 **This is not the Darwin / Blackbox engine of docs/18 §8.** That stays deferred until the
 real-data gate opens. This connects JARVIS to a machine that runs DARWIN's test suites and
@@ -108,9 +107,11 @@ JARVIS_DARWIN_JOB_RUNNER=/path/to/DARWIN/server/job.py \
 
 The real SSH key restriction is tested in DARWIN's `server.yml` workflow.
 
-## 7. Open decisions (owner)
+## 7. Owner decisions (ratified 2026-12-25)
 
-* **OD-COMP-1** — ratify the job server as an execution target with these tiers, or not.
+The exact scope is in `docs/DECISION_REGISTER.md` §2S.
+
+* **OD-COMP-1** — the job server is an execution target with the tiers of §1.
 * **OD-COMP-2** — the SSH key is a file owned by the JARVIS user, because `ssh` reads files.
-  It is not in the SecretStore, so it is not encrypted at rest. It can do only what §2 lists.
-  Accept that, or ask for the key to be kept in the SecretStore and handed to `ssh` per call.
+  It is not in the SecretStore, so it is not encrypted at rest. The owner accepts that risk
+  for this key, which can do only what §2 lists.

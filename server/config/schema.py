@@ -1283,7 +1283,7 @@ class AutomationConfig(StrictModel):
     n8n: N8nConfig = Field(default_factory=N8nConfig)
 
 
-# ── DARWIN's job server — [PROPOSAL — NOT CANONICAL UNTIL RATIFIED], OD-COMP-1 ──
+# ── DARWIN's job server — OD-COMP-1, ratified 2026-12-25 ──
 #
 # An *execution target*, not an authority (docs/34_DARWIN_JOBS.md): fixed batch
 # jobs on the operator's own machine, over an SSH key that can do nothing else.

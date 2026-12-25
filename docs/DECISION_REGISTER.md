@@ -1065,15 +1065,17 @@ new table, `approved_sites` (HARD-AI-4).
 | HARD-APP-1 | Reading the screen or notifications of a `sensitive` app needs confirmation each time; of a `payment` app, confirmation and step-up each time. A declined read is not asked again in that task, and the phone keeps no window information for either class (matrix §5.1). Unclassified apps keep the registry tier; the phone warns at the toggle. | `server/capabilities/app_classification.py`, `AppGrid.kt`, `LastWindow.kt` |
 | HARD-DEP-1 | The host install uses `deploy/requirements.lock` (exact versions with hashes, one version for every Python), audited in CI. | `deploy/bootstrap.sh`, `deploy/lock-requirements.sh` |
 
-## 2S. DARWIN's job server (`[PROPOSAL — NOT CANONICAL UNTIL RATIFIED]`, 2026-12-25)
+## 2S. DARWIN's job server (OWNER DECISION, ratified 2026-12-25)
 
-The owner asked for JARVIS to be connected to DARWIN's job runner. Built off by default. It is
-**not** the Darwin engine of docs/18 §8: that stays deferred, and the real-data gate stays CLOSED.
+The owner asked for JARVIS to be connected to DARWIN's job runner and, after it was merged
+(PR #86), accepted both decisions below on 2026-12-25. Nothing else is decided by this. The
+connection stays **off by default**. It is **not** the Darwin engine of docs/18 §8: that stays
+deferred, and the real-data gate stays CLOSED.
 
-| ID | Proposal | Where |
-|---|---|---|
-| OD-COMP-1 | A new capability, `compute.jobs`: reading jobs is `low_read`; starting or cancelling one is `consequential`, so it is confirmed every time. The job server is an execution target over a fixed SSH connection. JARVIS's key is limited on the server to these requests. | `server/execution/darwin_jobs.py`, `docs/34_DARWIN_JOBS.md` |
-| OD-COMP-2 | The SSH key is an owner-only file, not a SecretStore entry, so it is not encrypted at rest. | `docs/34_DARWIN_JOBS.md` §7, `docs/DATA_AT_REST.md` |
+| ID | Decision (ratified) | Exact scope | Where |
+|---|---|---|---|
+| **OD-COMP-1** | **DARWIN's job server is an execution target, behind the capability `compute.jobs`.** | `overview`, `job_status` and `job_logs` are `low_read`: automatic once the user has granted the capability. `submit_job` and `cancel_job` are `consequential`: confirmed every time. Only the fixed jobs `hello`, `tests`, `deadline`, `quality` and `capacity`, over one fixed SSH connection, with a key the server limits to these requests. A new kind of job or operation needs a new decision. | `server/execution/darwin_jobs.py`, `docs/34_DARWIN_JOBS.md` |
+| **OD-COMP-2** | **The SSH key may be an owner-only file instead of a SecretStore entry.** | This key only. **Accepted risk:** it is not encrypted at rest. Whoever steals it, and can reach the server, can read job information and logs, start the five jobs, and cancel jobs JARVIS started. Revoke it with `client.py disconnect-jarvis` in DARWIN. | `docs/34_DARWIN_JOBS.md` §7, `docs/DATA_AT_REST.md` |
 
 ## 3. Genuinely unresolved owner decisions
 
