@@ -37,9 +37,11 @@ from server.execution.containers import (
     ContainerSpec,
     EngineSettings,
     container_name,
+    limits_problem,
     prepare_workspace,
     remove_workspace,
     run_argv,
+    scope_argv,
 )
 from tests.support import requires_posix_host
 
@@ -60,6 +62,9 @@ def _spec(tmp_path, **overrides) -> ContainerSpec:
 
 
 SETTINGS = EngineSettings(podman="/usr/bin/podman")
+SCOPE = ["/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={container_name(RUN)}.scope",
+         "--property=MemoryMax=2048M", "--property=MemorySwapMax=0", "--property=CPUQuota=200%",
+         "--property=TasksMax=512", "--"]
 
 
 def _flags(argv: list[str]) -> list[str]:
@@ -72,12 +77,13 @@ def _flags(argv: list[str]) -> list[str]:
 def test_the_launch_carries_every_isolation_flag(tmp_path) -> None:
     argv = run_argv(_spec(tmp_path), SETTINGS, uid=1000, gid=1000)
     flags = _flags(argv)
-    assert argv[:3] == ["/usr/bin/podman", "run", "--detach"]
+    assert argv[:len(SCOPE) + 3] == [*SCOPE, "/usr/bin/podman", "run", "--detach"]
     for required in ("--runtime=runsc", "--runtime-flag=network=none", "--runtime-flag=host-uds=open",
                      "--network=none", "--read-only", "--read-only-tmpfs=false", "--cap-drop=ALL",
                      "--security-opt=no-new-privileges", "--userns=keep-id", "--user=1000:1000",
                      "--pull=never", "--http-proxy=false", "--log-driver=none", "--pids-limit=512",
-                     "--memory=2048m", "--cpus=2.0", f"--name={container_name(RUN)}",
+                     "--memory=2048m", "--cpus=2.0", "--cgroups=no-conmon", "--runtime-flag=ignore-cgroups",
+                     f"--name={container_name(RUN)}",
                      "--label=io.jarvis.managed=1", f"--label=io.jarvis.run_id={RUN}",
                      f"--label=io.jarvis.agent_id={AGENT}"):
         assert required in flags, required
@@ -104,9 +110,58 @@ def test_nothing_that_widens_the_boundary_is_ever_in_the_launch(tmp_path) -> Non
 
 
 def test_ignore_cgroups_is_the_operators_explicit_choice(tmp_path) -> None:
-    assert "--runtime-flag=ignore-cgroups" not in run_argv(_spec(tmp_path), SETTINGS, uid=1000, gid=1000)
+    limited = run_argv(_spec(tmp_path), SETTINGS, uid=1000, gid=1000)
     relaxed = EngineSettings(podman="/usr/bin/podman", ignore_cgroups=True)
-    assert "--runtime-flag=ignore-cgroups" in run_argv(_spec(tmp_path), relaxed, uid=1000, gid=1000)
+    # The same launch, without the scope that carries the limits.
+    assert run_argv(_spec(tmp_path), relaxed, uid=1000, gid=1000) == limited[len(SCOPE):]
+
+
+@pytest.mark.parametrize("cpus, quota", [(0.25, "25%"), (1.5, "150%"), (0.333, "33.3%"), (16.0, "1600%")])
+def test_the_scope_carries_the_configured_limits(cpus, quota) -> None:
+    argv = scope_argv(EngineSettings(podman="podman", memory_mb=256, cpus=cpus, pids_limit=64))
+    assert {"--property=MemoryMax=256M", f"--property=CPUQuota={quota}", "--property=TasksMax=64"} <= set(argv)
+
+
+@pytest.fixture
+def kernel(tmp_path):
+    """A `/proc` and a cgroup v2 tree holding one process with the default
+    limits; `kernel(name=value)` changes a file, `None` removes it."""
+
+    proc, group = tmp_path / "proc", tmp_path / "cgroup" / "user.slice" / "run.scope"
+    (proc / "42").mkdir(parents=True)
+    group.mkdir(parents=True)
+    (proc / "42" / "cgroup").write_text("0::/user.slice/run.scope\n", encoding="utf-8", newline="\n")
+
+    def write(**files):
+        for name, value in files.items():
+            path = group / name.replace("_", ".", 1).replace("swap_max", "swap.max")
+            path.unlink(missing_ok=True)
+            if value is not None:
+                path.write_text(value + "\n", encoding="utf-8", newline="\n")
+        return limits_problem(42, SETTINGS, proc=proc, cgroups=tmp_path / "cgroup")
+
+    write(memory_max="2147483648", memory_swap_max="0", pids_max="512", cpu_max="200000 100000")
+    return write
+
+
+def test_the_configured_limits_are_recognised(kernel) -> None:
+    assert kernel() is None
+    assert kernel(memory_swap_max=None) is None        # a kernel without swap accounting
+
+
+@pytest.mark.parametrize("files", [
+    {"memory_max": "max"}, {"memory_max": "4294967296"}, {"memory_max": None}, {"memory_swap_max": "max"},
+    {"pids_max": "max"}, {"pids_max": "17436"}, {"pids_max": None},
+    {"cpu_max": "max 100000"}, {"cpu_max": "400000 100000"}, {"cpu_max": None},
+])
+def test_any_limit_that_is_not_the_configured_one_is_a_problem(kernel, files) -> None:
+    [name] = files
+    assert name.split("_")[0] in kernel(**files)
+
+
+def test_a_process_that_is_gone_is_not_mistaken_for_a_limited_one(tmp_path) -> None:
+    with pytest.raises(FileNotFoundError):
+        limits_problem(42, SETTINGS, proc=tmp_path, cgroups=tmp_path)
 
 
 def test_the_container_never_runs_as_root(tmp_path) -> None:
@@ -190,11 +245,22 @@ if cmd == "info":
                                "ociRuntime": {"name": found}}}))
 elif cmd == "run":
     print("c0ffee" * 10)
+elif cmd == "inspect":
+    print(state.get("inspect", "true 4242"))
 elif cmd == "wait":
     print(state.get("exit", 0))
 elif cmd == "ps":
     print(json.dumps(state.get("containers", [])))
 sys.exit(state.get("rc", {}).get(cmd, 0))
+'''
+
+# Like the real one with `--scope`: becomes the command after `--`.
+FAKE_SYSTEMD_RUN = r'''#!/usr/bin/env python3
+import json, os, sys
+if json.load(open(os.environ["FAKE_STATE"])).get("no_user_manager"):
+    sys.exit(1)
+command = sys.argv[sys.argv.index("--") + 1:]
+os.execv(command[0], command)
 '''
 
 
@@ -203,6 +269,9 @@ def fake(tmp_path, monkeypatch):
     script = tmp_path / "podman"
     script.write_text(FAKE_PODMAN, encoding="utf-8", newline="\n")
     script.chmod(0o755)
+    systemd_run = tmp_path / "systemd-run"
+    systemd_run.write_text(FAKE_SYSTEMD_RUN, encoding="utf-8", newline="\n")
+    systemd_run.chmod(0o755)
     log, state = tmp_path / "log.jsonl", tmp_path / "state.json"
     state.write_text("{}", encoding="utf-8", newline="\n")
     monkeypatch.setenv("FAKE_LOG", str(log))
@@ -210,6 +279,7 @@ def fake(tmp_path, monkeypatch):
 
     class Fake:
         path = str(script)
+        scope = str(systemd_run)
 
         def calls(self):
             return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
@@ -220,11 +290,11 @@ def fake(tmp_path, monkeypatch):
     return Fake()
 
 
-def _engine(fake, **settings) -> ContainerEngine:
+def _engine(fake, *, limits=lambda pid, settings: None, **settings) -> ContainerEngine:
     # The fake needs its two variables passed through; the real engine passes
     # nothing of the server's environment but the engine's own (see below).
-    return ContainerEngine(EngineSettings(podman=fake.path, **settings), euid=lambda: 1000,
-                           uid=1000, gid=1000, passthrough=("FAKE_LOG", "FAKE_STATE"))
+    return ContainerEngine(EngineSettings(podman=fake.path, systemd_run=fake.scope, **settings), euid=lambda: 1000,
+                           uid=1000, gid=1000, passthrough=("FAKE_LOG", "FAKE_STATE"), limits=limits)
 
 
 async def test_the_engine_refuses_to_run_as_root(fake) -> None:
@@ -246,12 +316,60 @@ async def test_the_engine_must_be_rootless_with_runsc(fake) -> None:
 
 
 @requires_posix_host
+async def test_startup_refuses_a_host_where_the_limits_do_not_take_effect(fake) -> None:
+    with pytest.raises(ContainerError, match="memory.max is max.*ignore_cgroups"):
+        await _engine(fake, limits=lambda pid, settings: "memory.max is max").verify()
+    fake.set(no_user_manager=True)
+    with pytest.raises(ContainerError, match="no systemd user scope"):
+        await _engine(fake).verify()
+    fake.scope = "/nonexistent/systemd-run"
+    with pytest.raises(ContainerError, match="systemd-run is unavailable"):
+        await _engine(fake).verify()
+
+
+@requires_posix_host
+async def test_startup_says_plainly_when_runs_have_no_limits(fake, caplog) -> None:
+    fake.set(no_user_manager=True)
+    with caplog.at_level("WARNING", logger="hypermind.execution.containers"):
+        await _engine(fake, ignore_cgroups=True, limits=lambda pid, settings: "unlimited").verify()
+    assert "NO memory, CPU or process limit" in caplog.text
+
+
+@requires_posix_host
+async def test_a_run_whose_limits_are_not_in_place_is_removed(fake, tmp_path) -> None:
+    seen = []
+
+    def unlimited(pid, settings):
+        seen.append(pid)
+        return "memory.max is max"
+
+    with pytest.raises(ContainerError, match="limits are not in place"):
+        await _engine(fake, limits=unlimited).start(_spec(tmp_path))
+    assert seen == [4242]          # read from the sandbox Podman reports, not assumed
+    assert [c["argv"][0] for c in fake.calls()] == ["run", "inspect", "stop", "rm"]
+
+
+@requires_posix_host
+async def test_a_run_that_already_exited_needs_no_limits_and_an_unreadable_one_is_refused(fake, tmp_path) -> None:
+    def gone(pid, settings):
+        raise ProcessLookupError(pid)
+
+    with pytest.raises(ContainerError, match="limits are not in place"):
+        await _engine(fake, limits=gone).start(_spec(tmp_path))
+    fake.set(inspect="false 0")
+    assert await _engine(fake, limits=gone).start(_spec(tmp_path)) == container_name(RUN)
+    fake.set(inspect="", rc={"inspect": 125})
+    with pytest.raises(ContainerError, match="cannot be inspected"):
+        await _engine(fake).start(_spec(tmp_path))
+
+
+@requires_posix_host
 async def test_podman_gets_none_of_the_servers_environment(fake, tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "TEST-ONLY-sk-provider-key")
     monkeypatch.setenv("HYPERMIND_KEK", "TEST-ONLY-kek")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
     await _engine(fake).start(_spec(tmp_path))
-    [call] = fake.calls()
+    [call, _inspect] = fake.calls()
     raw = json.dumps(call)
     for leaked in ("TEST-ONLY-sk-provider-key", "TEST-ONLY-kek", "proxy.invalid", "OPENAI_API_KEY", "HYPERMIND_KEK"):
         assert leaked not in raw, leaked
@@ -262,9 +380,10 @@ async def test_podman_gets_none_of_the_servers_environment(fake, tmp_path, monke
 async def test_start_launches_exactly_the_built_argv(fake, tmp_path) -> None:
     name = await _engine(fake).start(_spec(tmp_path))
     assert name == container_name(RUN)
-    [call] = fake.calls()
-    assert [fake.path, *call["argv"]] == run_argv(_spec(tmp_path), EngineSettings(podman=fake.path), uid=1000,
-                                                    gid=1000)
+    [call, inspect] = fake.calls()
+    launch = run_argv(_spec(tmp_path), EngineSettings(podman=fake.path), uid=1000, gid=1000)
+    assert launch == [*SCOPE, fake.path, *call["argv"]]
+    assert inspect["argv"][0] == "inspect" and inspect["argv"][-1] == name
 
 
 @requires_posix_host

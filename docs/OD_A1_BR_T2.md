@@ -298,8 +298,11 @@ reachable row under it is a containment failure.
 
 No compromised-runtime or cross-user row is reachable. Row 52 is the
 ratified trade-off; row 53 is inside the accepted class. Resource limits
-(memory, CPU, pids) are not enforced where the operator sets
-`agents.containers.ignore_cgroups` (cgroups not delegated) — §5.
+(memory, CPU, pids) are applied by a systemd user scope around each run and
+read back at every start; they are not enforced where the operator sets
+`agents.containers.ignore_cgroups` — §5. (Until 2026-12-25 they were not
+enforced anywhere: with the default setting a run did not start, and with
+`ignore_cgroups` it had none.)
 
 ---
 
@@ -353,7 +356,7 @@ the measured radius.
 
 | ~~Judge guidance carries one user's content to every user (§3e row 38)~~ | — | — | **Resolved by retirement** (2026-11-27, D-JDG-RETIRE): the Judge and every global tuning path were removed; re-measured contained (§3e 38R). Historical rows may hold user content: inert, private, cleanup per `docs/RUNNING_EVALUATION.md` §5 |
 
-| A contained run's resource limits not enforced (§3g) | `agents.containers.ignore_cgroups` is for hosts whose cgroups are not delegated to the unprivileged user | Off by default; the per-run deadline, model-call and budget ceilings still bound a run; the network and filesystem boundary does not depend on cgroups | **Owner/operator decision**: delegate cgroups (systemd user slice) before running browser agents on a shared host |
+| A contained run's resource limits not enforced (§3g) | `agents.containers.ignore_cgroups` is for hosts with no systemd user manager for the server's user; runs there have no memory, CPU or process limit, and startup logs a warning | Off by default; the per-run deadline, model-call and budget ceilings still bound a run; the network and filesystem boundary does not depend on cgroups | **Owner/operator decision**: leave `ignore_cgroups` off (docs/RUNNING_EXECUTION.md §7 sets up the limits) before running browser agents on a shared host |
 | A browser run submits forms on its granted hosts (§3g row 52) | OD-AF-13: no TLS interception | `low_write`, a standing owner grant on exact hosts, the card says so, never unattended | **Ratified** (OD-AF-15) |
 
 Every residual above is documented with an owner action, and none is presented as

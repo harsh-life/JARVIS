@@ -61,9 +61,9 @@ if _PROBLEM is not None and REQUIRE:
 pytestmark = pytest.mark.skipif(_PROBLEM is not None, reason=f"container stack: {_PROBLEM}")
 
 
-def _engine() -> ContainerEngine:
+def _engine(**settings) -> ContainerEngine:
     return ContainerEngine(EngineSettings(podman=shutil.which("podman") or "podman", ignore_cgroups=IGNORE_CGROUPS,
-                                          kill_grace_seconds=2))
+                                          kill_grace_seconds=2, **settings))
 
 
 def _workspace(tmp_path: Path) -> tuple[Path, Path]:
@@ -249,3 +249,55 @@ async def test_reconciliation_removes_a_container_that_is_no_live_runs(tmp_path)
     finally:
         await engine.stop(live)
         await engine.stop(orphan)
+
+
+# ── resource limits ─────────────────────────────────────────────────────────
+
+limited = pytest.mark.skipif(IGNORE_CGROUPS, reason="HYPERMIND_CONTAINER_IGNORE_CGROUPS=1: runs have no limits")
+
+
+def _cgroup(name: str) -> Path:
+    """The cgroup of the container's sandbox process, from the kernel."""
+
+    pid = subprocess.run([shutil.which("podman"), "inspect", "--format={{.State.Pid}}", name], capture_output=True,
+                         text=True, encoding="utf-8", env=utf8_child_env(), check=True).stdout.strip()
+    [line] = Path(f"/proc/{pid}/cgroup").read_text(encoding="utf-8").splitlines()
+    return Path("/sys/fs/cgroup" + line.removeprefix("0::"))
+
+
+@limited
+async def test_the_configured_limits_are_applied_to_the_running_sandbox(tmp_path) -> None:
+    """Read directly from the sandbox's cgroup, not through the engine's own
+    check; and every process of the container is in that cgroup."""
+
+    sockets, scratch = _workspace(tmp_path)
+    engine = _engine(memory_mb=1024, cpus=1.5, pids_limit=300)
+    await engine.verify()
+    name = await engine.start(_spec(sockets, scratch, uuid.uuid4(), "sleep", "600"))
+    try:
+        group = _cgroup(name)
+        got = {f: (group / f).read_text(encoding="utf-8").strip() for f in ("memory.max", "pids.max", "cpu.max")}
+        assert group.name == f"{name}.scope"
+        assert got == {"memory.max": str(1024 * 1024 * 1024), "pids.max": "300", "cpu.max": "150000 100000"}
+        members = {Path(f"/proc/{pid}/comm").read_text(encoding="utf-8").strip()
+                   for pid in (group / "cgroup.procs").read_text(encoding="utf-8").split()}
+        assert "conmon" in members and any(m.startswith(("runsc", "exe")) for m in members), members
+    finally:
+        await engine.stop(name)
+    assert not group.exists()                       # nothing of the run is left behind
+
+
+@limited
+async def test_a_run_that_exceeds_its_memory_is_ended(tmp_path) -> None:
+    sockets, scratch = _workspace(tmp_path)
+    engine = _engine(memory_mb=256)
+    hog = ("import time; open('/scratch/began', 'w').close(); b = bytearray(1 << 30)\n"
+           "for i in range(0, len(b), 4096): b[i] = 1\n"
+           "open('/scratch/survived', 'w').close(); time.sleep(600)")
+    name = await engine.start(_spec(sockets, scratch, uuid.uuid4(), "python3", "-c", hog))
+    try:
+        assert await engine.wait(name, timeout=60) != 0
+    finally:
+        await engine.stop(name)
+    assert (scratch / "began").exists() and not (scratch / "survived").exists()
+    assert all(c.name != name for c in await engine.managed())
