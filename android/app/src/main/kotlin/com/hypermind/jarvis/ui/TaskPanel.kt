@@ -190,12 +190,15 @@ fun TaskPanel(
         is PanelContent.Answer -> Text(content.text, style = MaterialTheme.typography.bodyLarge)
         is PanelContent.ServerMessage -> Text(content.text, style = MaterialTheme.typography.bodyMedium)
         is PanelContent.Confirm ->
-            ConfirmationCard(
-                pending = content.pending,
-                busy = busy,
-                onApprove = { actions.approve(content.taskId, content.pending) },
-                onDecline = { actions.decline(content.taskId, content.pending) },
-            )
+            // A web read is asked above, as the character's thought ([ThoughtCloud]), on every tab.
+            if (ConfirmationText.siteChoice(content.pending) == null) {
+                ConfirmationCard(
+                    pending = content.pending,
+                    busy = busy,
+                    onApprove = { actions.approve(content.taskId, content.pending) },
+                    onDecline = { actions.decline(content.taskId, content.pending) },
+                )
+            }
     }
 }
 
@@ -247,7 +250,7 @@ fun ConfirmationCard(
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(screen.title, style = MaterialTheme.typography.titleMedium)
-            Text(riskLabel(pending.riskCategory), style = MaterialTheme.typography.labelMedium)
+            Text(riskLabel(pending), style = MaterialTheme.typography.labelMedium)
             screen.lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
             screen.warning?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (screen.needsStepUp) {
@@ -267,6 +270,13 @@ fun ConfirmationCard(
         }
     }
 }
+
+fun riskLabel(pending: PendingAction): String =
+    if (ConfirmationText.isProtectedRead(pending)) {
+        "Risk: reads private information"
+    } else {
+        riskLabel(pending.riskCategory)
+    }
 
 fun riskLabel(risk: RiskCategory): String =
     when (risk) {

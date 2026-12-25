@@ -39,7 +39,7 @@ router = APIRouter(tags=["sessions"])
 class TokenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    device_credential: str
+    device_credential: str = Field(max_length=512)
 
 
 class TokenResponse(BaseModel):

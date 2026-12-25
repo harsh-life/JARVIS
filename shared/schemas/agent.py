@@ -205,6 +205,9 @@ class PendingAction(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     resource_scope: dict[str, str] | None = None
     requires_step_up: bool = False
+    # A web read may be approved once for its whole site: the site that choice
+    # would cover, in every task of this user. `None`: this action is approved on its own.
+    remember_site: str | None = None
     confirmation_token: str
     expires_at: datetime
 
@@ -309,3 +312,6 @@ class ToolHandle:
     # docs/22 §1: the runtime passes the task's own user input to this tool as
     # `ToolInvocation.task_input`. Declared at registration, never by a proposal.
     binds_task_input: bool = False
+    # For a tool that reaches the network: where the operator lets it go, shown
+    # to the person who is asked to activate its capability.
+    destinations: tuple[str, ...] = ()

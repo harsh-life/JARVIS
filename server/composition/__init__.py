@@ -352,6 +352,7 @@ def build_application(
             store=provider if provider is not None else memory_store,
             active_graph_ids=active_graph_ids,
             top_k=config.agent.bounds.memory_top_k,
+            min_score=config.memory.mem0.min_relevance if provider is not None else 0.0,
         ),
         provider_factory=factory,
         latch=latch,

@@ -8,7 +8,7 @@ The retrieval chain this module is:
         ↓
     re-check with RAUTH-004            (the engine's own `readable()` — one predicate)
         ↓
-    relevance bound                    (top-K, character budget — never a history dump)
+    relevance bound                    (minimum score, top-K, character budget — never a history dump)
         ↓
     model context
 
@@ -71,11 +71,15 @@ class AuthorizedContextHydrator:
         active_graph_ids: ActiveGraphLister,
         top_k: int,
         max_chars: int = 4000,
+        min_score: float = 0.0,
     ) -> None:
         self._store = store
         self._active_graph_ids = active_graph_ids
         self._top_k = max(0, top_k)
         self._max_chars = max_chars
+        # Nearest is not the same as relevant: the store always has a nearest
+        # fact. Below this score the task is given none.
+        self._min_score = min_score
 
     async def hydrate(
         self,
@@ -131,6 +135,7 @@ class AuthorizedContextHydrator:
                 result.dropped_unreadable,
             )
 
+        accepted = [c for c in accepted if c.score >= self._min_score]
         accepted.sort(key=lambda c: c.score, reverse=True)
         budget = self._max_chars
         for candidate in accepted[: self._top_k]:

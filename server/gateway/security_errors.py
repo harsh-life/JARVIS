@@ -38,7 +38,6 @@ from starlette.responses import JSONResponse
 from server.auth.errors import (
     AccessTokenExpired,
     AuthError,
-    LoginCapacityReached,
     LoginNotAdmitted,
     OIDCClientSecretUnavailable,
     StepUpRequired,
@@ -51,9 +50,6 @@ from shared.schemas.errors import ErrorCode
 
 logger = logging.getLogger("hypermind.gateway.security")
 
-# A pending login state lives `LOGIN_STATE_TTL`; a minute is a fair first retry.
-LOGIN_CAPACITY_RETRY_AFTER_SECONDS = 60
-
 
 async def auth_error_handler(request: Request, exc: AuthError) -> JSONResponse:
     if isinstance(exc, AccessTokenExpired):
@@ -65,9 +61,6 @@ async def auth_error_handler(request: Request, exc: AuthError) -> JSONResponse:
     elif isinstance(exc, LoginNotAdmitted):
         code = ErrorCode.UNAUTHORIZED
         details = {}
-    elif isinstance(exc, LoginCapacityReached):
-        code = ErrorCode.RATE_LIMITED
-        details = {"retry_after": LOGIN_CAPACITY_RETRY_AFTER_SECONDS}
     elif isinstance(exc, OIDCClientSecretUnavailable):
         # The server's own configuration, not the caller's credentials: 503,
         # with the same generic message whatever the cause.

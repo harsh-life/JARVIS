@@ -82,6 +82,15 @@ class AgentRunBinding:
     def model_tools(self) -> bool:
         return any(e.capability == "model.invoke" and "invoke" in e.operations for e in self.envelope.entries)
 
+    @property
+    def reads_private_data(self) -> bool:
+        """Whether this agent can read anything of the user's: their memory, or
+        any capability besides fetching a page and asking a model."""
+
+        return self.user_memory or any(
+            e.capability not in ("net.request", "model.invoke") for e in self.envelope.entries
+        )
+
     @classmethod
     def from_spec(cls, spec: CompiledAgentSpec, *, run_id: uuid.UUID, model_ref: str,
                   budget_per_run: float, input_text: str = "",

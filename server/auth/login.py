@@ -33,7 +33,6 @@ from server.auth.desktop_handoff import DESKTOP_HANDOFF_TTL, issue_desktop_hando
 from server.auth.errors import (
     AuthError,
     InvalidLoginState,
-    LoginCapacityReached,
     LoginNotAdmitted,
     OIDCClientRejected,
     OIDCClientSecretUnavailable,
@@ -203,10 +202,12 @@ class OIDCLoginFlow:
         The endpoint is public, so the table is kept bounded here rather than
         trusted to the edge throttle alone: states more than
         `LOGIN_STATE_RETENTION` past expiry are deleted, and once
-        `max_pending_states` unexpired, unused states exist the call is refused
-        (`LoginCapacityReached`, `429`) **before** anything is stored or
-        audited. The ceiling is a count, then an insert — concurrent starts can
-        overshoot it by the number in flight, which a backstop tolerates.
+        `max_pending_states` unexpired, unused states exist the oldest make room
+        for the new one. Refusing instead would let anyone who fills the table
+        keep every user out; this way a flood can at most cut short logins that
+        were already waiting. The ceiling is a count, then an insert —
+        concurrent starts can overshoot it by the number in flight, which a
+        backstop tolerates.
         """
 
         now = _utcnow()
@@ -221,14 +222,22 @@ class OIDCLoginFlow:
             )
         ).scalar_one()
         if pending >= self._max_pending_states:
-            # A log line, not an AuditEvent: an audit row per refusal would
+            # A log line, not an AuditEvent: an audit row per start would
             # rebuild the very growth this ceiling exists to stop.
             logger.warning(
-                "oidc login start refused: %d pending login states (ceiling %d)",
+                "oidc login start: %d pending login states (ceiling %d); dropping the oldest",
                 pending,
                 self._max_pending_states,
             )
-            raise LoginCapacityReached("pending_login_states")
+            oldest = (
+                await session.execute(
+                    select(OIDCLoginState.state)
+                    .where(OIDCLoginState.expires_at > now, OIDCLoginState.used_at.is_(None))
+                    .order_by(OIDCLoginState.created_at, OIDCLoginState.state)
+                    .limit(pending - self._max_pending_states + 1)
+                )
+            ).scalars().all()
+            await session.execute(delete(OIDCLoginState).where(OIDCLoginState.state.in_(oldest)))
 
         state = generate_token()
         nonce = generate_token()
@@ -250,12 +259,8 @@ class OIDCLoginFlow:
         )
         await session.flush()
 
-        await audit.record(
-            actor=AuditActor.SYSTEM,
-            action=AuditAction.OIDC_LOGIN_STARTED,
-            resource="auth:oidc",
-            result=AuditResult.SUCCESS,
-        )
+        await audit.record_unauthenticated(action=AuditAction.OIDC_LOGIN_STARTED, resource="auth:oidc",
+                                           result=AuditResult.SUCCESS)
 
         return LoginStart(
             redirect_url=self._provider.authorization_url(
@@ -293,12 +298,8 @@ class OIDCLoginFlow:
             if not self._admission.admits(identity.email, verified=identity.email_verified):
                 raise LoginNotAdmitted("not on the sign-in allow-list")
         except AuthError as exc:
-            await audit.record(
-                actor=AuditActor.SYSTEM,
-                action=AuditAction.OIDC_LOGIN_REJECTED,
-                resource=_rejection_resource(exc),
-                result=AuditResult.BLOCKED,
-            )
+            await audit.record_unauthenticated(action=AuditAction.OIDC_LOGIN_REJECTED,
+                                               resource=_rejection_resource(exc))
             raise exc
 
         # Every check has passed; only now is any state mutated (03 §2.4).

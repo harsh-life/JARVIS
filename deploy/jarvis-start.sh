@@ -13,6 +13,8 @@
 # The server binds loopback only: Caddy or cloudflared on this host is its
 # only client, so forwarded headers are trusted from 127.0.0.1 alone. The
 # access log is off — a request line can carry an OIDC `code`/`state`.
+# --ws-max-size is the largest frame a device may send (a screenshot,
+# MAX_SCREENSHOT_FRAME_BYTES); uvicorn's own default is 16 MB.
 set -eu
 
 : "${CREDENTIALS_DIRECTORY:?jarvis-start.sh runs under systemd with LoadCredential=kek:...}"
@@ -39,5 +41,6 @@ cd "$JARVIS_HOME"
 exec "$JARVIS_HOME/.venv/bin/uvicorn" server.composition.main:app \
     --host 127.0.0.1 --port "$JARVIS_PORT" \
     --proxy-headers --forwarded-allow-ips=127.0.0.1 \
+    --ws-max-size 2097152 \
     --log-config "$JARVIS_HOME/deploy/logging.json" \
     --no-access-log

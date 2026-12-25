@@ -44,6 +44,7 @@ from server.execution.device_hub import DEVICE_CHANNEL, DeviceHub, DeviceSession
 from server.gateway.security import SecurityCore
 from server.security.audit import AuditLogger
 from server.security.events import AuditAction
+from server.security.unauthenticated import ConnectionSlots
 from shared.schemas.device_channel import (
     MAX_CONTROL_FRAME_BYTES,
     MAX_SCREENSHOT_FRAME_BYTES,
@@ -66,6 +67,9 @@ _DEVICE_GONE = frozenset({"device_revoked", "user_not_active"})
 
 HELLO_TIMEOUT_SECONDS = 10.0
 REVALIDATE_SECONDS = 60.0
+# Sockets that have connected but not yet authenticated.
+MAX_PENDING_CHANNELS = 256
+MAX_PENDING_CHANNELS_PER_ADDRESS = 8
 
 
 def _utcnow() -> datetime:
@@ -95,6 +99,15 @@ class _SocketConnection:
             await self._ws.close(code=code, reason=reason)
 
 
+def _host(websocket: WebSocket) -> str | None:
+    return websocket.client.host if websocket.client else None
+
+
+def _audit_logger(websocket: WebSocket, db) -> AuditLogger:
+    return AuditLogger(db, request_id=uuid.uuid4(), client_host=_host(websocket),
+                       unauthenticated=websocket.app.state.unauthenticated_audit)
+
+
 async def _audit(websocket: WebSocket, action: AuditAction, result: AuditResult, **ids) -> None:
     storage = websocket.app.state.storage
     async with storage.session() as db:
@@ -122,10 +135,8 @@ async def _reject_before_hello(websocket: WebSocket, code: DeviceCloseCode, reas
     try:
         storage = websocket.app.state.storage
         async with storage.session() as db:
-            await AuditLogger(db, request_id=uuid.uuid4()).record(
-                actor=AuditActor.SYSTEM, action=AuditAction.DEVICE_CHANNEL_REJECTED,
-                resource=resource, result=AuditResult.BLOCKED,
-            )
+            await _audit_logger(websocket, db).record_unauthenticated(
+                action=AuditAction.DEVICE_CHANNEL_REJECTED, resource=resource)
             await db.commit()
     except Exception:
         logger.exception("device channel: could not audit a refused connection (%s)", resource)
@@ -193,7 +204,7 @@ async def _authenticate(websocket: WebSocket, hello: DeviceHello) -> ResolvedSes
     core: SecurityCore = websocket.app.state.security
     storage = websocket.app.state.storage
     async with storage.session() as db:
-        audit = AuditLogger(db, request_id=uuid.uuid4())
+        audit = _audit_logger(websocket, db)
         try:
             resolved = await core.sessions.resolve_principal(db, hello.access_token)
             device = await core.devices.verify_proof(db, hello.device_proof, audit=audit)
@@ -252,6 +263,42 @@ async def _revalidate(websocket: WebSocket, token: str, session: DeviceSession) 
     return resolved
 
 
+async def _hello(websocket: WebSocket) -> tuple[DeviceHello, ResolvedSession] | None:
+    """Read and authenticate the first frame. `None`: the socket is closed."""
+
+    try:
+        raw = await asyncio.wait_for(websocket.receive_text(), HELLO_TIMEOUT_SECONDS)
+    except WebSocketDisconnect:
+        return None  # the client left before saying anything: no decision was made
+    except asyncio.TimeoutError:
+        await _reject_before_hello(websocket, DeviceCloseCode.AUTH_FAILED, "authenticate first",
+                                   resource="device_channel:hello_timeout")
+        return None
+    except KeyError:
+        # A binary first frame: Starlette's receive_text has no "text" key.
+        await _reject_before_hello(websocket, DeviceCloseCode.PROTOCOL_ERROR, "expected hello",
+                                   resource="device_channel:invalid_hello")
+        return None
+    try:
+        if len(raw.encode("utf-8")) > MAX_CONTROL_FRAME_BYTES:
+            raise ValueError("oversized hello")
+        hello = DeviceHello.model_validate_json(raw)
+    except (ValueError, ValidationError):
+        await _reject_before_hello(websocket, DeviceCloseCode.PROTOCOL_ERROR, "expected hello",
+                                   resource="device_channel:invalid_hello")
+        return None
+
+    outcome = await _authenticate(websocket, hello)
+    if isinstance(outcome, DeviceCloseCode):
+        async with websocket.app.state.storage.session() as db:
+            await _audit_logger(websocket, db).record_unauthenticated(
+                action=AuditAction.DEVICE_CHANNEL_REJECTED, resource="device:*")
+            await db.commit()
+        await websocket.close(code=int(outcome), reason="authentication failed")
+        return None
+    return hello, outcome
+
+
 @router.websocket("/devices/channel")
 async def device_channel(websocket: WebSocket) -> None:
     await websocket.accept()
@@ -261,34 +308,20 @@ async def device_channel(websocket: WebSocket) -> None:
         await websocket.close(code=int(DeviceCloseCode.CHANNEL_DISABLED), reason="device channel disabled")
         return
 
+    slots: ConnectionSlots = websocket.app.state.pending_channels
+    host = _host(websocket)
+    if not slots.acquire(host):
+        logger.warning("device channel: too many connections waiting to authenticate; one was closed")
+        await websocket.close(code=1013, reason="try again later")
+        return
+    authenticated = None
     try:
-        raw = await asyncio.wait_for(websocket.receive_text(), HELLO_TIMEOUT_SECONDS)
-    except WebSocketDisconnect:
-        return  # the client left before saying anything: no decision was made
-    except asyncio.TimeoutError:
-        await _reject_before_hello(websocket, DeviceCloseCode.AUTH_FAILED, "authenticate first",
-                                   resource="device_channel:hello_timeout")
+        authenticated = await _hello(websocket)
+    finally:
+        slots.release(host)
+    if authenticated is None:
         return
-    except KeyError:
-        # A binary first frame: Starlette's receive_text has no "text" key.
-        await _reject_before_hello(websocket, DeviceCloseCode.PROTOCOL_ERROR, "expected hello",
-                                   resource="device_channel:invalid_hello")
-        return
-    try:
-        if len(raw.encode("utf-8")) > MAX_CONTROL_FRAME_BYTES:
-            raise ValueError("oversized hello")
-        hello = DeviceHello.model_validate_json(raw)
-    except (ValueError, ValidationError):
-        await _reject_before_hello(websocket, DeviceCloseCode.PROTOCOL_ERROR, "expected hello",
-                                   resource="device_channel:invalid_hello")
-        return
-
-    outcome = await _authenticate(websocket, hello)
-    if isinstance(outcome, DeviceCloseCode):
-        await _audit(websocket, AuditAction.DEVICE_CHANNEL_REJECTED, AuditResult.BLOCKED)
-        await websocket.close(code=int(outcome), reason="authentication failed")
-        return
-    resolved = outcome
+    hello, resolved = authenticated
     principal = resolved.principal
 
     if hello.mapping_version != MAPPING_VERSION:

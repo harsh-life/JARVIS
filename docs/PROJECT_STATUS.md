@@ -482,6 +482,13 @@ it. SQLite stays for development and does not meet #32.
 | KEK rotation | Implemented and tested (`rewrap_kek`, `kek_rotate`, `deploy/rotate-kek.sh`; concurrent rotations refused); drilled on a fresh Ubuntu host (`deploy-lifecycle.yml`) |
 | Multi-user isolation under application RCE | **Not implemented** — proposed phased ADR (`docs/ADR_MULTI_USER_ISOLATION.md`); known residual (OD-A1 (a)) |
 
+### Request limits and private-data handling (2026-12-25, `docs/DECISION_REGISTER.md` §2R)
+
+Outside requests need approval once a task has seen private data; automatic
+memory no longer learns from outside text; untrusted prompt text is quoted line
+by line; unauthenticated callers are limited in what they can store or hold
+open; reading a sensitive app asks first; the host install is locked by hash.
+
 ## Repository layout
 
 ```

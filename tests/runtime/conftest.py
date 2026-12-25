@@ -378,6 +378,8 @@ class Harness:
         assert r.status_code == 200, r.text
 
     async def grant(self, actor: Actor, capability: str, *, resource_scope: dict | None = None) -> str:
+        if capability == "system.restricted":
+            await self.step_up(actor)  # this grant needs a recent re-attestation
         r = await self.client.post(
             f"{API_V1_PREFIX}/capabilities",
             json={"capability": capability, "scope_type": "user", "scope_id": str(actor.user_id),
@@ -411,7 +413,7 @@ class Harness:
         )
 
     async def confirm(self, actor: Actor, task_id: str, token: str, approve: bool = True,
-                      *, step_up: bool = True) -> httpx.Response:
+                      *, step_up: bool = True, extra_body: dict | None = None) -> httpx.Response:
         """Approve (or decline) like the device does: the user's presence is
         re-attested first, which `high_irreversible` approvals require."""
 
@@ -419,7 +421,7 @@ class Harness:
             await self.step_up(actor)
         return await self.client.post(
             f"{API_V1_PREFIX}/agent/tasks/{task_id}/confirm",
-            json={"confirmation_token": token, "approve": approve}, headers=actor.auth,
+            json={"confirmation_token": token, "approve": approve, **(extra_body or {})}, headers=actor.auth,
         )
 
     async def get(self, actor: Actor, task_id: str) -> httpx.Response:

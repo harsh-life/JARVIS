@@ -107,6 +107,7 @@ Any failure → refused, reported, audited server-side (`[LOCKED]` AND-T5/T6: a 
 
 - `[LOCKED]` confirmation is a server-issued, single-use, action-bound token (`07`, `server/capabilities/confirmation.py`).
 - `[PROPOSED]` the confirmation screen renders the action from the **server's canonical action description** (capability, operation, target app, exact arguments) — never from worker prose. The user's approval posts `/agent/tasks/{id}/confirm`; tier 4 additionally requires step-up (§3).
+- *Implemented (HARD-AI-4):* a web read the server offers to remember (`remember_site`) is asked as the character's thought cloud, on every tab, with "ask every time", "ask once for this site" and "don't allow". It is drawn in the app's own window, so the tapjacking protection covers it, and its words come from the canonical action only. The App permissions tab lists the sites answered "ask once" for, on any of the user's devices, each with *Remove*.
 
 ### 5.5 Sensitive apps
 

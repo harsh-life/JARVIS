@@ -10,15 +10,20 @@ explicitly classified.
 What this module implements, deterministically and keyed only on the
 operation's `resource_scope` (never model-judged):
 
-| Package class | UI-acting operations | `capture_screenshot` |
-|---|---|---|
-| unclassified (the default for every app) | **denied** — never confirmable | **denied** |
-| `non_sensitive` | the registry tier | allowed (its tier) |
-| `sensitive` | at least `consequential` | **denied** |
-| `payment` | `high_irreversible` (confirmation + step-up) | **denied** |
+| Package class | UI-acting operations | `capture_screenshot` | screen and notification reads |
+|---|---|---|---|
+| unclassified (the default for every app) | **denied** — never confirmable | **denied** | the registry tier |
+| `non_sensitive` | the registry tier | allowed (its tier) | the registry tier |
+| `sensitive` | at least `consequential` | **denied** | at least `consequential` |
+| `payment` | `high_irreversible` (confirmation + step-up) | **denied** | `high_irreversible` (confirmation + step-up) |
 
-"Not classified" is never treated as permission. Reads (`read_screen`,
-`read_screen_element`, `read_notification`, `read_battery`) are untouched.
+Each approval covers one read of one app. A standing grant never replaces it, and
+an unattended run can never read these apps at all.
+
+"Not classified" is never treated as permission to act. Reading an unclassified
+app stays at its registry tier: the server cannot tell what it is, so the app's
+own grid toggle, which warns about this, is the consent. `read_battery` names no
+app and is untouched.
 
 Which operations are "UI-acting" and which is the screenshot is not a second
 hand-kept list: it is the shared device mapping's own grid toggle
@@ -61,6 +66,13 @@ _SCREENSHOT: frozenset[tuple[str, str]] = frozenset(
     for capability, operations in DEVICE_MAPPING.items()
     for operation, spec in operations.items()
     if spec.grid_toggle is GridToggle.SCREENSHOT
+)
+
+_READING: frozenset[tuple[str, str]] = frozenset(
+    (capability, operation)
+    for capability, operations in DEVICE_MAPPING.items()
+    for operation, spec in operations.items()
+    if spec.grid_toggle is GridToggle.SCREEN_READ
 )
 
 _MINIMUM_TIER: dict[AppClass, RiskCategory | None] = {
@@ -113,9 +125,11 @@ class AppClassification:
         resource_scope: Mapping[str, str] | None,
     ) -> ScopeConstraint:
         key = (capability or "", capability_operation or "")
-        if key not in _UI_ACTING and key not in _SCREENSHOT:
+        if key not in _UI_ACTING and key not in _SCREENSHOT and key not in _READING:
             return ScopeConstraint()
         app_class = self.classify((resource_scope or {}).get("package_name"))
+        if key in _READING:
+            return ScopeConstraint(minimum_tier=_MINIMUM_TIER[app_class] if app_class is not None else None)
         if key in _SCREENSHOT:
             if app_class is AppClass.NON_SENSITIVE:
                 return ScopeConstraint()

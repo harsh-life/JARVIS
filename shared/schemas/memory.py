@@ -20,7 +20,7 @@ from uuid import UUID, uuid4
 from pydantic import Field, field_validator, model_validator
 
 from shared.schemas.common import ORMBase, utcnow
-from shared.schemas.enums import FactType, Visibility
+from shared.schemas.enums import FactType, MemoryTopic, Visibility
 
 
 class Mem0Fact(ORMBase):
@@ -43,6 +43,8 @@ class Mem0Fact(ORMBase):
     timestamp: datetime = Field(default_factory=utcnow)
     source_session_id: UUID | None = None
     embedding_ref: str | None = None
+    # Derived by the store from `content`; a value given by a caller is ignored.
+    topic: MemoryTopic | None = None
 
     @field_validator("content")
     @classmethod

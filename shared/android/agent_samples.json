@@ -130,6 +130,7 @@
         "expires_at": "2026-10-02T01:30:00Z",
         "kind": "tool_operation",
         "operation": "list_directory",
+        "remember_site": null,
         "requires_step_up": false,
         "resource_ref": null,
         "resource_scope": {

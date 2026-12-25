@@ -69,6 +69,23 @@ class FactType(str, Enum):
     STATED_GOAL = "stated_goal"
 
 
+class MemoryTopic(str, Enum):
+    """What a stored fact is about (docs/21 §2.4). Derived by the server, for
+    retrieval and display only; `FactType` decides what may be stored."""
+
+    ANSWER_STYLE = "answer_style"
+    FOOD = "food"
+    FITNESS = "fitness"
+    WORK = "work"
+    STUDY = "study"
+    TECH = "tech"
+    TRAVEL = "travel"
+    MONEY = "money"
+    HOME = "home"
+    LEISURE = "leisure"
+    SCHEDULE = "schedule"
+
+
 class AgentConfigScopeType(str, Enum):
     USER = "user"
     GRAPH = "graph"

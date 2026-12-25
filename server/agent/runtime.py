@@ -82,6 +82,7 @@ from server.agent.records import (
     row_principal,
     update_task_row,
 )
+from server.agent.sites import site_of
 from server.agent.state import Activation, PendingStep, PlatformWaitStep, TaskState, TaskStateRegistry
 from server.models.provider import ModelProvider, ModelUnavailable
 from shared.schemas.agent import (
@@ -126,6 +127,10 @@ _CLOCK_TICK = time.get_clock_info("monotonic").resolution
 
 def _out_of_time(remaining) -> bool:
     return remaining() <= _CLOCK_TICK
+
+# The one capability that sends a request of the model's choosing to an outside host.
+NETWORK_CAPABILITY = "net.request"
+NETWORK_READ = "get"
 
 _MEMORY_SKIPPED_NOTE = "long-term memory was not updated for this task"
 
@@ -439,6 +444,8 @@ class AgentRuntime:
                     items = list(hydration.items) if agent is None or agent.user_memory else []
                     knowledge = list(hydration.knowledge) if agent is None or agent.vault else []
                 state.notes.extend(notes)
+                state.private_data = bool(items)
+                state.outside_text = bool(items or knowledge)
                 state.messages = [
                     ctx.ChatMessage("system", ""),  # regenerated every step
                     ctx.context_message(items, notes, user_input, knowledge),
@@ -456,6 +463,7 @@ class AgentRuntime:
         confirmation_token: str,
         approve: bool,
         step_up_fresh: bool,
+        remember_site: bool = False,
     ) -> AgentResult:
         """Resolve the one pending action (02 §5 `/confirm`).
 
@@ -502,6 +510,9 @@ class AgentRuntime:
             self._breaker.record_rejection(state)
             if state.tripped is not None:
                 return await self._emergency_stop(env, state)
+            package = (pending.resource_scope or {}).get("package_name")
+            if package and self._own_tier(env, pending) is RiskCategory.LOW_READ:
+                state.declined_reads.add(package)
             state.messages.append(
                 ctx.observation(
                     f"The user declined the proposed {pending.kind.replace('_', ' ')} "
@@ -541,7 +552,7 @@ class AgentRuntime:
                 if pending.kind == "capability_activation":
                     await self._approve_activation(env, state, pending)
                 else:
-                    await self._approve_tool_operation(env, state, pending)
+                    await self._approve_tool_operation(env, state, pending, remember_site=remember_site)
             except _Stop as stop:
                 return await self._fail(env, state, stop.code)
             except ConfirmationMismatch:
@@ -1141,6 +1152,7 @@ class AgentRuntime:
                 kind="capability_activation", capability=capability,
                 risk_category=verdict.risk_category, token=issued.token,
                 expires_at=issued.expires_at, resource_scope=scope,
+                arguments=self._activation_details(state, capability),
             )
             skipped = [a.capability for a in proposal.capabilities[index + 1 :]]
             if skipped:
@@ -1154,6 +1166,14 @@ class AgentRuntime:
         state.messages.append(ctx.observation("\n".join(lines) or "nothing to activate",
                                               limit=self._bounds.max_observation_chars))
         return None
+
+    def _activation_details(self, state: TaskState, capability: str) -> dict[str, Any]:
+        """What the person should know before activating `capability`: the hosts
+        it could then contact. Shown only; activation is decided without it."""
+
+        hosts = sorted({d for h in self._visible_tools(state)
+                        if h.required_capability == capability for d in h.destinations})
+        return {"allowed_destinations": hosts} if hosts else {}
 
     async def _approve_activation(
         self, env: TaskEnvironment, state: TaskState, pending: PendingStep
@@ -1280,6 +1300,11 @@ class AgentRuntime:
             raise _Stop(AgentFailureCode.AGENT_UNAVAILABLE)
         state.tool_calls += 1
         limit = self._bounds.max_observation_chars
+        if call.operation != "put":
+            state.outside_text = True
+            # Notes come from this agent's own earlier runs, so they are private
+            # only if such a run could have read something private.
+            state.private_data = state.private_data or agent.reads_private_data
         if call.operation == "get":
             value = await env.agent_runs.notebook_get(agent, arguments["key"])
             state.messages.append(ctx.tool_observation(
@@ -1470,14 +1495,27 @@ class AgentRuntime:
             await self._reject(env, state, "Model-tool nesting limit reached.", resource)
             return None
 
+        package = (scope or {}).get("package_name")
+        if package in state.declined_reads and env.security.operation_tier(
+            capability=handle.required_capability, capability_operation=call.operation,
+            resource_type=resource_type, operation=operation,
+        ) is RiskCategory.LOW_READ:
+            await self._reject(env, state, "The user declined reading that app in this task. Do not ask again; "
+                                           "continue without it.", resource)
+            self._breaker.record_denial(state)
+            return None
+
         if state.tool_calls >= self._max_tool_calls(state):
             raise _Stop(AgentFailureCode.MAX_TOOL_CALLS)
+        minimum_tier = await self._minimum_tier(env, state, handle.required_capability, call.operation,
+                                                call.arguments)
         request = ActionRequest(
             principal=state.principal, graph_id=state.graph_id, task_id=state.task_id,
             capability=handle.required_capability, capability_operation=call.operation,
             resource_type=resource_type, operation=operation, resource_ref=resource_ref,
             arguments=self._bound_arguments(handle.tool_id, call.operation, platform, call.arguments, scope),
             resource_scope=scope,
+            minimum_tier=minimum_tier,
         )
         verdict = await env.security.authorize_action(request)
         self._trace(state, "authz.decision", resource=resource, decision=verdict.decision.value,
@@ -1503,6 +1541,9 @@ class AgentRuntime:
                 tool_id=handle.tool_id, operation=call.operation, arguments=dict(call.arguments),
                 resource_ref=resource_ref, platform=platform, resource_scope=scope,
                 resource_type=resource_type, resource_operation=operation, requested_scope=call.scope,
+                remember_site=self._rememberable_site(state, handle.required_capability, call.operation,
+                                                      call.arguments),
+                minimum_tier=minimum_tier,
             )
             return await self._pause(env, state)
         if not verdict.allowed:
@@ -1546,7 +1587,7 @@ class AgentRuntime:
         return None
 
     async def _approve_tool_operation(
-        self, env: TaskEnvironment, state: TaskState, pending: PendingStep
+        self, env: TaskEnvironment, state: TaskState, pending: PendingStep, *, remember_site: bool = False
     ) -> None:
         handle = self._tools.resolve(pending.tool_id or "")
         if handle is None:
@@ -1586,6 +1627,9 @@ class AgentRuntime:
             ),
             resource_scope=pending.resource_scope,
             confirmation_token=pending.token,
+            # Not looked up again: an "ask once" given elsewhere meanwhile must
+            # not change the tier this approval was issued for.
+            minimum_tier=pending.minimum_tier,
         ))
         if verdict.needs_confirmation:
             raise ConfirmationMismatch()
@@ -1603,6 +1647,19 @@ class AgentRuntime:
 
         await self._event(env, state, AgentEvent.CONFIRMATION_ACCEPTED, AuditResult.SUCCESS,
                           resource=self._pending_resource(pending), decision=verdict.decision)
+        if remember_site and pending.remember_site is not None:
+            await env.security.approve_site(principal=state.principal, site=pending.remember_site)
+            await self._event(env, state, AgentEvent.CONFIRMATION_ACCEPTED, AuditResult.SUCCESS,
+                              resource=f"{self._pending_resource(pending)}:ask_once", decision=verdict.decision)
+            state.messages.append(ctx.observation(
+                f"The user allowed further reads of {pending.remember_site} without asking again.",
+                limit=self._bounds.max_observation_chars,
+            ))
+        if pending.capability != NETWORK_CAPABILITY and self._own_tier(env, pending) is not pending.risk_category:
+            # The app's classification raised this above the operation's own
+            # tier: a sensitive or payment app. What it shows must not leave
+            # under an "ask once" answer.
+            state.protected_app_seen = True
         remaining_seconds = self._wall_clock(state) - state.run_seconds_used
         platform = pending.platform or ExecutionPlatform.SERVER
         output = await self._execute(env, state, handle, pending.operation or "", platform,
@@ -1611,6 +1668,41 @@ class AgentRuntime:
         self._maybe_wait_for_platform(state, output, tool=handle.tool_id, operation=pending.operation or "",
                                       arguments=dict(pending.arguments), platform=platform,
                                       resource_ref=pending.resource_ref, scope=pending.requested_scope)
+
+    @staticmethod
+    def _own_tier(env: TaskEnvironment, pending: PendingStep) -> RiskCategory | None:
+        """The operation's tier before anything about its target raised it."""
+
+        return env.security.operation_tier(
+            capability=pending.capability, capability_operation=pending.operation or "",
+            resource_type=pending.resource_type or ResourceType.TOOL_ACTION,
+            operation=pending.resource_operation or Operation.CREATE,
+        )
+
+    async def _minimum_tier(self, env: TaskEnvironment, state: TaskState, capability: str, operation: str,
+                            arguments: Mapping[str, Any]) -> RiskCategory | None:
+        """Any outside request, a read included, can carry data in its URL. Once
+        the task has seen private data the person approves each one, with its
+        exact URL, unless they answered "ask once" for its site, in this task or
+        an earlier one; an unattended run is refused by the engine instead.
+        Asked of the store each time, so taking the answer back works at once."""
+
+        if capability != NETWORK_CAPABILITY or not state.private_data:
+            return None
+        site = self._rememberable_site(state, capability, operation, arguments)
+        if site is not None and await env.security.site_approved(principal=state.principal, site=site):
+            return None
+        return RiskCategory.CONSEQUENTIAL
+
+    @staticmethod
+    def _rememberable_site(state: TaskState, capability: str, operation: str,
+                           arguments: Mapping[str, Any]) -> str | None:
+        """The site "ask once" may cover: reads only (sending data always asks),
+        and never once the task has opened a sensitive or payment app."""
+
+        if capability != NETWORK_CAPABILITY or operation != NETWORK_READ or state.protected_app_seen:
+            return None
+        return site_of(arguments.get("url"))
 
     async def _execute(
         self, env: TaskEnvironment, state: TaskState, handle: ToolHandle, operation: str,
@@ -1671,8 +1763,13 @@ class AgentRuntime:
             limit=self._bounds.max_observation_chars,
         ))
         self._breaker.record_tool_outcome(state, ok=output.ok, error=output.error)
+        state.outside_text = True
         if output.ok:
             state.progressed = True
+            # A model tool sees only what the task already holds, and a fetched
+            # page came from outside; anything else read may be private.
+            if not handle.is_model_tool and handle.required_capability != NETWORK_CAPABILITY:
+                state.private_data = True
         self._notify_step(state)
         return output
 
@@ -1875,7 +1972,8 @@ class AgentRuntime:
     async def _form_memory(self, env: TaskEnvironment, state: TaskState, answer: str) -> None:
         """docs/21 §2.2 (a) / §3: after a completed task, one extraction call to
         the task's own worker, under the task's own bounds, budget and metering.
-        Its inputs are the user's request and the final answer only (MP-T6).
+        Its inputs are the user's request and the final answer only (MP-T6), and
+        the answer only when the task saw nothing but that request.
 
         Formation is a write, so a draft/suggest/observe task never forms memory
         (18 §3). It never changes the task's outcome: any failure here is a note."""
@@ -1889,7 +1987,8 @@ class AgentRuntime:
             return
         try:
             messages = formation.plan(principal=state.principal, graph_id=state.graph_id,
-                                      user_request=state.user_input, final_answer=answer)
+                                      user_request=state.user_input,
+                                      final_answer=None if state.outside_text else answer)
             if not messages:
                 return
             if state.model_calls >= self._max_model_calls(state):
@@ -2238,7 +2337,7 @@ class AgentRuntime:
                 tool_id=p.tool_id, operation=p.operation, resource_ref=p.resource_ref,
                 arguments=dict(p.arguments), resource_scope=p.resource_scope,
                 requires_step_up=p.risk_category is RiskCategory.HIGH_IRREVERSIBLE,
-                confirmation_token=p.token, expires_at=p.expires_at,
+                remember_site=p.remember_site, confirmation_token=p.token, expires_at=p.expires_at,
             )
         waiting_for = None
         if state.platform_wait is not None and status is AgentTaskStatus.WAITING_FOR_PLATFORM:

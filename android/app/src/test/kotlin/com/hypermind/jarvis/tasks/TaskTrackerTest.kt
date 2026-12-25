@@ -91,8 +91,9 @@ class TaskTrackerTest {
         override suspend fun approve(
             taskId: String,
             pending: PendingAction,
+            rememberSite: Boolean,
             presence: UserPresence,
-        ) = next().also { calls += "approve:$taskId" }
+        ) = next().also { calls += if (rememberSite) "approve-once:$taskId" else "approve:$taskId" }
 
         override suspend fun decline(
             taskId: String,
@@ -317,6 +318,20 @@ class TaskTrackerTest {
             gate.complete(shown(sample("completed")))
             runCurrent()
             assertEquals(listOf("submit", "approve:$id"), server.calls)
+        }
+
+    @Test
+    fun `ask once goes to the server as the user's answer`() =
+        runTest {
+            val tracker = tracker()
+            server.answer(shown(sample("awaiting_web_read")))
+            tracker.submit("x")
+            runCurrent()
+            val paused = (tracker.snapshot.value as TaskSnapshot.Known).view as TaskView.NeedsConfirmation
+            server.answer(shown(sample("completed")))
+            assertTrue(tracker.approve(paused.taskId, paused.pending, rememberSite = true) { it })
+            runCurrent()
+            assertEquals(listOf("submit", "approve-once:$id"), server.calls)
         }
 
     @Test

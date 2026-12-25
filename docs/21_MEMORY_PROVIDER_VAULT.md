@@ -82,12 +82,43 @@ Mem0 scopes memories by an entity id (e.g. `user_id`). JARVIS needs owner-privat
 
 This makes cross-user isolation structural (different scopes) *and* logical (the predicate), matching `11` §8.
 
+### 2.4 Topics, and memory only when it is needed
+
+Two labels sit on every record, with different jobs:
+
+| Label | Values | Set by | Used for |
+|---|---|---|---|
+| `fact_type` (`01` §5.1, unchanged) | preference, past_request, stated_goal | extraction or the user, checked by the write gate | what may be stored at all (EMO-002) |
+| `topic` | answer_style, food, fitness, work, study, tech, travel, money, home, leisure, schedule | the server, from the fact's own words, with the local embedder | finding and ranking facts; shown by `GET /memory` |
+
+Topics are Chroma metadata on the same Mem0 record, in the same collection and under the same owner or graph scope, on mirrors too. They widen what one search considers and change its order, never whose facts it sees. There is no topic for feelings, health or relationships, and a topic is a label, not a guard. A correction files the fact again, and a changed topic list (`TOPICS_VERSION`) refiles everything at the next start.
+
+A search reads, per scope, the 60 nearest facts and the 60 nearest within the three topics closest to the request. A fact's score combines its own similarity and its topic's, each relative to what is ordinary for that request (`server/memory/topics.py`); 0.5 means no closer than ordinary.
+
+A vector store always returns its nearest facts, related or not. A task is given only facts scoring at least `memory.mem0.min_relevance` (default 0.59), at most `memory_top_k` of them. Most unrelated tasks then hold no private data, so their web reads need no approval (HARD-AI-1). The owner's own search (`GET /memory?query=`) is never cut off.
+
+Measured on 2026-12-25 on the real store with `bge-small-en-v1.5`: 73 facts and 133 hand-written requests in three separate sets, at most five facts per task.
+
+| | Needed facts given | Unrelated tasks given no memory | Unneeded facts given with needed ones |
+|---|---|---|---|
+| Similarity alone, no topics (cut-off 0.56 on Mem0's own score) | 40 of 84 | 53 of 72 | 20 |
+| Topics, 0.57 | 71 of 84 | 45 of 72 | 113 |
+| Topics, 0.58 | 67 of 84 | 55 of 72 | 84 |
+| **Topics, 0.59** | 63 of 84 | 58 of 72 | 59 |
+| Topics, 0.60 | 57 of 84 | 64 of 72 | 42 |
+
+On the one set not used while writing the topic descriptions, the result at 0.59 is 14 of 23 and 19 of 20 (before: 9 of 23 and 17 of 20). With 672 facts in one scope the search returned the same top five as scoring every fact, for all 49 requests tried.
+
+The price is more loosely related facts reaching a task that needed one. The samples are small and hand-written. Raise the value to be asked less often, lower it if JARVIS forgets too much; another embedder needs its own value.
+
+Automatic merging of similar facts was measured and rejected. "is vegetarian" and "is not vegetarian" score 0.93 cosine similarity, and "after 10 am" and "after 3 pm" 0.94, as high as real rewordings (0.93–0.99). Only exact duplicates are merged (§4).
+
 ---
 
 ## 3. What gets written, and when
 
 - `[LOCKED]` (`11` §4) only `fact_type ∈ {preference, past_request, stated_goal}`; default `visibility: private`; provenance recorded.
-- `[PROPOSED]` **source material for extraction:** the user's own input and the task's final answer only. **Raw tool observations are excluded** — a file the user asked JARVIS to read may contain a credential or someone else's data, and memory must not learn it.
+- `[PROPOSED]` **source material for extraction:** the user's own input and the task's final answer only. **Raw tool observations are excluded** — a file the user asked JARVIS to read may contain a credential or someone else's data, and memory must not learn it. The final answer is used only when the task saw nothing but the request; once a tool result, memory or vault text was in front of the model, facts come from the user's own input alone (HARD-AI-2).
 - `[PROPOSED]` **trigger:** runtime-owned extraction at task completion (`05` §9 "persists memory the task legitimately produced"). Explicit user adds via `POST /api/v1/memory` go through the same gate.
 - `[PROPOSED]` `graph_id` of an extracted fact = the task's active graph (the schema requires one); visibility stays `private`.
 - `[PROPOSED]` per-user switch `memory.writes_enabled` (default true) so a user can stop memory formation; listing/correcting/deleting stays available (`02` §7).
@@ -103,7 +134,8 @@ Every candidate passes, in order, before `add()`:
 2. **Emotional/relationship content:** `[PROPOSED]` a classifier step — model-assisted is allowed — whose result can only **reject**, never admit something the other checks rejected. Its failure rejects the candidate (fail-closed for writes). The enum alone cannot catch emotional text inside `content`.
 3. **Secrets:** secret-pattern detector (same patterns as the repository scan: API-key formats, private-key blocks, high-entropy tokens). A match rejects the candidate and audits `memory.write.blocked_secret` without the value.
 4. **Size and emptiness:** bounded length, non-empty (existing validator).
-5. **Duplicate:** exact or near-duplicate within the owner scope → update-in-place or skip.
+5. **Instructions:** an automatically formed fact that reads as an instruction (a link, "ignore earlier…", "do not ask", "pre-approved", "without confirmation") is rejected. A fact the user adds themselves is not held to this.
+6. **Duplicate:** exact or near-duplicate within the owner scope → update-in-place or skip.
 
 A rejected candidate is dropped, never coerced into a storable form.
 
@@ -128,6 +160,7 @@ memory:
     collection: hypermind_memories    # exists
     path: ./data/mem0_storage         # exists
     embedder: bge-small-en-v1.5       # exists
+    min_relevance: 0.59               # §2.4
     mode: jarvis_extraction           # [PROPOSED] a | b per §2.2 (metering_proxy)
     extraction_model: null            # [PROPOSED] entry shaped like agent.primary; null = task's primary
   writes_enabled_default: true

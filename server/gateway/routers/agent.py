@@ -86,6 +86,10 @@ class ConfirmRequest(BaseModel):
 
     confirmation_token: str = Field(min_length=1, max_length=512)
     approve: bool
+    # "Ask once": also allow further reads of the pending action's `remember_site`,
+    # in every task, until the user removes it (`/approved-sites`). The server takes the site from the action, never from here,
+    # and an action that offers none is approved on its own.
+    remember_site: bool = False
 
 
 def _runtime(request: Request) -> AgentTaskPort:
@@ -232,6 +236,7 @@ async def confirm_task(
         task_id=task_id,
         confirmation_token=body.confirmation_token,
         approve=body.approve,
+        remember_site=body.remember_site,
         step_up_fresh=step_up_fresh,
         audit=audit,
     )

@@ -17,6 +17,7 @@ from fastapi import APIRouter, FastAPI
 from server.config import AppConfig
 from server.config.schema import AndroidConfig, DesktopConfig
 from server.execution.device_hub import DeviceHub
+from server.gateway.body_limit import BodyLimitMiddleware
 from server.gateway.errors import install_error_handlers
 from server.gateway.request_context import RequestIdMiddleware
 from server.gateway.agent_port import AgentTaskPort
@@ -30,6 +31,7 @@ from server.gateway.routers import admin as admin_routes
 from server.gateway.routers import (
     agent,
     agents,
+    approved_sites,
     auth,
     capabilities,
     control,
@@ -49,6 +51,7 @@ from server.gateway.routers import (
 from server.gateway.security import SecurityCore, build_security_core
 from server.gateway.security_errors import install_security_error_handlers
 from server.gateway.web_ui import mount_web_ui
+from server.security.unauthenticated import AddressLimit, ConnectionSlots, UnauthenticatedAuditBudget
 from server.security.usage import usage_limits_from_config
 from server.storage import StorageBackend
 
@@ -139,9 +142,20 @@ def create_app(
             if backend is not None:
                 await backend.dispose()
 
-    app = FastAPI(title="Hypermind Track B — Gateway", lifespan=_lifespan)
+    # No interactive docs or schema route: they would describe the whole API to
+    # anyone. `app.openapi()` still builds the schema in-process.
+    app = FastAPI(title="Hypermind Track B — Gateway", lifespan=_lifespan,
+                  docs_url=None, redoc_url=None, openapi_url=None)
 
+    # Added first, so it runs inside the request-id middleware.
+    app.add_middleware(BodyLimitMiddleware, exempt_paths=frozenset({f"{API_V1_PREFIX}/voice/transcribe"}))
     app.add_middleware(RequestIdMiddleware)
+    # What callers with no proven identity can make this process write or hold.
+    app.state.unauthenticated_audit = UnauthenticatedAuditBudget()
+    app.state.login_starts = AddressLimit(limit=auth.LOGIN_STARTS_PER_ADDRESS,
+                                          window_seconds=auth.LOGIN_START_WINDOW_SECONDS)
+    app.state.pending_channels = ConnectionSlots(total=device_channel.MAX_PENDING_CHANNELS,
+                                                 per_address=device_channel.MAX_PENDING_CHANNELS_PER_ADDRESS)
     install_error_handlers(app)
     # Installed after the foundation handlers so the security mappings take
     # precedence for their own exception types (02 §1.7).
@@ -153,6 +167,7 @@ def create_app(
     v1.include_router(sessions.router)
     v1.include_router(graphs.router)
     v1.include_router(capabilities.router)
+    v1.include_router(approved_sites.router)
     v1.include_router(agent.router)
     v1.include_router(agents.router)
     v1.include_router(control.router)

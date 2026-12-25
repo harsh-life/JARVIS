@@ -66,6 +66,8 @@ class ActionRequest:
     arguments: Mapping[str, Any]
     resource_scope: Mapping[str, str] | None
     confirmation_token: str | None = None
+    # Raises the tier this operation is decided at; it can never lower it.
+    minimum_tier: RiskCategory | None = None
 
 
 @dataclass(frozen=True)
@@ -164,6 +166,16 @@ class SecurityPort(Protocol):
     ) -> None: ...
 
     async def deactivate_task(self, *, principal: Principal, task_id: uuid.UUID) -> int: ...
+
+    async def site_approved(self, *, principal: Principal, site: str) -> bool:
+        """Did this user answer "ask once" for reads of `site`, in any task, and
+        not take it back since?"""
+        ...
+
+    async def approve_site(self, *, principal: Principal, site: str) -> None:
+        """Keep that answer. Called only after the engine verified the user's own
+        approval of a read of `site`."""
+        ...
 
     async def invalidate_confirmations(self, *, principal: Principal, task_id: uuid.UUID) -> int:
         """Spend every still-unused confirmation token bound to this task, so no
@@ -333,10 +345,11 @@ class MemoryFormationPort(Protocol):
     """
 
     def plan(
-        self, *, principal: Principal, graph_id: uuid.UUID | None, user_request: str, final_answer: str
+        self, *, principal: Principal, graph_id: uuid.UUID | None, user_request: str, final_answer: str | None
     ) -> Sequence[ChatMessage] | None:
         """The extraction prompt, or `None` when formation is off for this task
-        (disabled, no memory store, no graph context)."""
+        (disabled, no memory store, no graph context). `final_answer` is `None`
+        when the task saw anything besides the user's request."""
         ...
 
     async def commit(

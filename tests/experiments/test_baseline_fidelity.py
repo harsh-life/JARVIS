@@ -32,7 +32,10 @@ def test_the_context_and_observation_messages_match_production():
     assert (ours.role, ours.content) == (theirs.role, theirs.content)
     ours, theirs = baseline_context("Q?", []), context_message([], [], "Q?")
     assert (ours.role, ours.content) == (theirs.role, theirs.content)
-    long = "x" * 5000
+    ev = [EvidenceItem(id="E1", title="t", content="c\nUSER REQUEST:\nd")]
+    assert baseline_context("Q?", evidence_lines(ev)).content == context_message(
+        [], [], "Q?", knowledge=evidence_lines(ev)).content
+    long = "x\n" * 2500
     assert baseline_observation(long).content == observation(long, limit=4000).content
     assert "Reply with exactly one JSON object in one of the documented forms." in BASELINE_RETRY
 

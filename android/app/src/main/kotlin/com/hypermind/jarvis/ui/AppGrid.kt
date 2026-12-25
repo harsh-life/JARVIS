@@ -28,10 +28,41 @@ data class GridCell(
     val note: String?,
 )
 
+/** The heading an app is listed under: the server's classification, payment and sensitive kept apart. */
+enum class GridSection(
+    val title: String,
+    val rule: String?,
+) {
+    PAYMENT(
+        "Payment apps",
+        "JARVIS sees nothing here on its own. Each read or action needs your approval and your fingerprint, " +
+            "face or screen lock. Screenshots are never taken.",
+    ),
+    SENSITIVE(
+        "Sensitive apps",
+        "JARVIS sees nothing here on its own. Each read or action needs your approval. Screenshots are never taken.",
+    ),
+    OTHER("Other apps", null),
+    ;
+
+    companion object {
+        fun of(
+            pkg: String,
+            policy: AppPolicy,
+        ): GridSection =
+            when (pkg) {
+                in policy.payment -> PAYMENT
+                in policy.sensitive -> SENSITIVE
+                else -> OTHER
+            }
+    }
+}
+
 data class GridRow(
     val packageName: String,
     val label: String,
     val cells: List<GridCell>,
+    val section: GridSection = GridSection.OTHER,
 )
 
 /**
@@ -54,7 +85,7 @@ object GridRows {
         return packages
             .map { pkg ->
                 val on = grid.packages[pkg].orEmpty()
-                GridRow(pkg, labels[pkg] ?: pkg, cells(pkg, on, known))
+                GridRow(pkg, labels[pkg] ?: pkg, cells(pkg, on, known), GridSection.of(pkg, known))
             }.sortedWith(compareBy({ it.cells.none { c -> c.on } }, { it.label.lowercase() }))
     }
 
@@ -66,7 +97,22 @@ object GridRows {
         val classified = policy.isClassified(pkg)
         val nonSensitive = pkg in policy.nonSensitive
         return listOf(
-            GridCell(GridToggle.SCREEN_READ, "Read the screen", GridToggle.SCREEN_READ in on, true, null),
+            GridCell(
+                GridToggle.SCREEN_READ,
+                "Read the screen",
+                GridToggle.SCREEN_READ in on,
+                true,
+                when {
+                    pkg in policy.payment ->
+                        "Includes notifications. A payment app: each read needs your approval and verification."
+                    pkg in policy.sensitive ->
+                        "Includes notifications. A sensitive app: each read needs your approval."
+                    !classified ->
+                        "Includes notifications. Your server has not classified this app, so it will not ask " +
+                            "before each read. Leave this off for banking, messages or codes."
+                    else -> "Includes notifications."
+                },
+            ),
             GridCell(
                 GridToggle.UI_INTERACTION,
                 "Tap and type",
@@ -119,15 +165,27 @@ fun AppGrid(
     )
     status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     ToggleLine("Battery level (this phone only)", deviceState, true, onDeviceState)
-    rows.forEach { row ->
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(row.label, style = MaterialTheme.typography.titleSmall)
-                Text(row.packageName, style = MaterialTheme.typography.bodySmall)
-                row.cells.forEach { cell ->
-                    ToggleLine(cell.label, cell.on, cell.enabled) { onToggle(row.packageName, cell.toggle, it) }
-                    cell.note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                }
+    GridSection.entries.forEach { section ->
+        val inSection = rows.filter { it.section == section }
+        if (inSection.isEmpty()) return@forEach
+        Text(section.title, style = MaterialTheme.typography.titleMedium)
+        section.rule?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        inSection.forEach { AppRow(it, onToggle) }
+    }
+}
+
+@Composable
+private fun AppRow(
+    row: GridRow,
+    onToggle: (String, GridToggle, Boolean) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(row.label, style = MaterialTheme.typography.titleSmall)
+            Text(row.packageName, style = MaterialTheme.typography.bodySmall)
+            row.cells.forEach { cell ->
+                ToggleLine(cell.label, cell.on, cell.enabled) { onToggle(row.packageName, cell.toggle, it) }
+                cell.note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
     }

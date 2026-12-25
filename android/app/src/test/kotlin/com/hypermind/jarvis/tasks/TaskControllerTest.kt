@@ -100,6 +100,20 @@ class TaskControllerTest {
         }
 
     @Test
+    fun `ask once is sent only when chosen, and never names a site`() =
+        runBlocking {
+            val paused = pendingOf("awaiting_web_read")
+            for (once in listOf(false, true)) {
+                respond("completed")
+                controller().approve(paused.taskId, paused.pending, rememberSite = once) { it }
+                val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+                val asked = setOf("confirmation_token", "approve")
+                assertEquals(if (once) asked + "remember_site" else asked, body.keys)
+                if (once) assertEquals("true", body.getValue("remember_site").jsonPrimitive.content)
+            }
+        }
+
+    @Test
     fun `a high-irreversible approval re-attests first`() =
         runBlocking {
             val paused = pendingOf("awaiting_step_up")

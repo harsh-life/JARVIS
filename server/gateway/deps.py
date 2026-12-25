@@ -111,7 +111,9 @@ async def get_audit_logger(
 ) -> AuditLogger:
     """The per-request audit writer, bound to the request's transaction."""
 
-    return AuditLogger(session, request_id=request.state.request_id)
+    return AuditLogger(session, request_id=request.state.request_id,
+                       unauthenticated=request.app.state.unauthenticated_audit,
+                       client_host=request.client.host if request.client else None)
 
 
 def bearer_token(request: Request) -> str:
@@ -145,8 +147,8 @@ async def get_resolved_session(
     try:
         resolved = await core.sessions.resolve_principal(session, bearer_token(request))
     except AuthError as exc:
-        await audit.record(actor=AuditActor.SYSTEM, action=AuditAction.ACCESS_TOKEN_REJECTED,
-                           resource=f"auth:token:{exc.reason}"[:128], result=AuditResult.BLOCKED)
+        await audit.record_unauthenticated(action=AuditAction.ACCESS_TOKEN_REJECTED,
+                                           resource=f"auth:token:{exc.reason}"[:128])
         raise
     # OD-DESK-1: a session reaches only what its device's platform may — a
     # desktop companion only the presentation surface. Checked here, where

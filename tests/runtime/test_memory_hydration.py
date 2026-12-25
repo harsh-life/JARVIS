@@ -8,9 +8,13 @@ is a broken one that ignores the filter, to prove the re-check holds anyway.
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
-from server.memory.hydration import FAIL_008_NOTE
+from server.memory.hydration import FAIL_008_NOTE, AuthorizedContextHydrator
+from server.memory.provider import MemoryCandidate
+from shared.schemas.authorization import Principal
 from shared.schemas.enums import Visibility
 from tests.runtime.conftest import Fact, LeakyMemoryStore, final
 
@@ -94,9 +98,27 @@ async def test_hydration_is_relevance_bounded_not_a_history_dump(make_harness):
     await h.submit(alice, "who manages the garage door")
 
     context = _context_of(h.model).split("USER REQUEST:")[0]
-    assert context.count("\n- ") <= 2
+    assert 0 < context.count("\n| - ") <= 2
     assert "garage door" in context
     assert h.memory.queries[-1]["limit"] == 2
+
+
+async def test_a_fact_below_the_minimum_score_is_not_given():
+    owner = uuid.uuid4()
+
+    class Store:
+        async def search(self, **_):
+            return [MemoryCandidate(fact_id=str(uuid.uuid4()), content=text, owner_user_id=owner,
+                                    visibility=Visibility.PRIVATE, graph_id=None, score=score)
+                    for text, score in [("close", 0.7), ("at the line", 0.56), ("far", 0.55)]]
+
+    async def no_graphs(_session, _user_id):
+        return set()
+
+    hydrator = AuthorizedContextHydrator(store=Store(), active_graph_ids=no_graphs, top_k=5, min_score=0.56)
+    found = await hydrator.hydrate(None, principal=Principal(user_id=owner, device_id=uuid.uuid4(),
+                                                             session_id=uuid.uuid4()), graph_id=None, query="q")
+    assert found.items == ["close", "at the line"]
 
 
 async def test_graph_shared_context_does_not_cross_graphs(h):

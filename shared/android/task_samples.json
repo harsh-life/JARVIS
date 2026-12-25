@@ -43,6 +43,7 @@
               "expires_at": "2026-09-27T12:00:30Z",
               "kind": "tool_operation",
               "operation": "input_text",
+              "remember_site": null,
               "requires_step_up": false,
               "resource_ref": null,
               "resource_scope": {
@@ -74,6 +75,7 @@
               "expires_at": "2026-09-27T12:00:30Z",
               "kind": "tool_operation",
               "operation": "force_stop",
+              "remember_site": null,
               "requires_step_up": true,
               "resource_ref": null,
               "resource_scope": {
@@ -91,6 +93,70 @@
       },
       "http_status": 403,
       "name": "awaiting_step_up"
+    },
+    {
+      "body": {
+        "error": {
+          "code": "confirmation_required",
+          "details": {
+            "confirmation_token": "ct_sample_token_not_real",
+            "pending": {
+              "arguments": {
+                "url": "https://news.example/today?topic=space"
+              },
+              "capability": "net.request",
+              "confirmation_token": "ct_sample_token_not_real",
+              "expires_at": "2026-09-27T12:00:30Z",
+              "kind": "tool_operation",
+              "operation": "get",
+              "remember_site": "https://news.example",
+              "requires_step_up": false,
+              "resource_ref": null,
+              "resource_scope": null,
+              "risk_category": "consequential",
+              "tool_id": "net.request"
+            },
+            "task_id": "6f1c2d3e-4a5b-4c6d-8e7f-00000000a001"
+          },
+          "message": "this action needs your confirmation before it runs",
+          "request_id": "6f1c2d3e-4a5b-4c6d-8e7f-00000000f001",
+          "retryable": false
+        }
+      },
+      "http_status": 403,
+      "name": "awaiting_web_read"
+    },
+    {
+      "body": {
+        "error": {
+          "code": "confirmation_required",
+          "details": {
+            "confirmation_token": "ct_sample_token_not_real",
+            "pending": {
+              "arguments": {},
+              "capability": "device.read",
+              "confirmation_token": "ct_sample_token_not_real",
+              "expires_at": "2026-09-27T12:00:30Z",
+              "kind": "tool_operation",
+              "operation": "read_screen",
+              "remember_site": null,
+              "requires_step_up": true,
+              "resource_ref": null,
+              "resource_scope": {
+                "package_name": "com.wallet.pay"
+              },
+              "risk_category": "high_irreversible",
+              "tool_id": "device.read"
+            },
+            "task_id": "6f1c2d3e-4a5b-4c6d-8e7f-00000000a001"
+          },
+          "message": "this action needs your confirmation before it runs",
+          "request_id": "6f1c2d3e-4a5b-4c6d-8e7f-00000000f001",
+          "retryable": false
+        }
+      },
+      "http_status": 403,
+      "name": "awaiting_protected_read"
     },
     {
       "body": {
@@ -154,6 +220,7 @@
               "expires_at": "2026-09-27T12:00:30Z",
               "kind": "tool_operation",
               "operation": "input_text",
+              "remember_site": null,
               "requires_step_up": false,
               "resource_ref": null,
               "resource_scope": {

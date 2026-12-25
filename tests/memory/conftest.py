@@ -32,7 +32,7 @@ from typing import Any, Callable
 import pytest
 import pytest_asyncio
 
-from tests.runtime.conftest import h, make_harness  # noqa: F401 — shared fixtures
+from tests.runtime.conftest import _deep_merge, h, make_harness  # noqa: F401 — shared fixtures
 from tests.support import utf8_child_env
 
 EMBEDDER_CACHE = Path(os.environ.get("HYPERMIND_TEST_EMBEDDER_CACHE", "./data/models")).resolve()
@@ -241,7 +241,12 @@ def vault_index(tmp_path, vault_repo):
 @pytest_asyncio.fixture
 async def stack(make_harness, mem0_provider, tmp_path) -> Callable:
     async def _make(*, config: dict | None = None, vault_index: Any = None) -> Any:
-        return await make_harness(config=config, memory_provider=mem0_provider, vault_index=vault_index)
+        # The relevance cut-off is off here: with it on, "this fact did not
+        # reach the model" could pass because the fact scored low, not because
+        # the reader may not see it. test_memory_relevance.py turns it on.
+        off = {"memory": {"mem0": {"min_relevance": 0.0}}}
+        return await make_harness(config=_deep_merge(off, config or {}), memory_provider=mem0_provider,
+                                  vault_index=vault_index)
 
     return _make
 

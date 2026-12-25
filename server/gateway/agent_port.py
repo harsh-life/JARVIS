@@ -37,6 +37,7 @@ class AgentTaskPort(Protocol):
         approve: bool,
         step_up_fresh: bool,
         audit: AuditLogger,
+        remember_site: bool = False,
     ) -> AgentResult: ...
 
     async def cancel(

@@ -1,4 +1,16 @@
 {
+  "approved_site_list": {
+    "items": [
+      {
+        "created_at": "2026-09-27T12:00:30Z",
+        "site": "https://news.example"
+      },
+      {
+        "created_at": "2026-09-27T12:00:30Z",
+        "site": "https://wiki.example:8443"
+      }
+    ]
+  },
   "device_id": "6f1c2d3e-4a5b-4c6d-8e7f-00000000d001",
   "grant_list": {
     "items": [

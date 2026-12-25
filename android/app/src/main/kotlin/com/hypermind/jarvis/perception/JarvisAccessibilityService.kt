@@ -22,7 +22,7 @@ import kotlin.coroutines.resume
  * subscribes only to window-state changes (app switches), never to the
  * per-frame content-changed firehose that bogged the donor's test devices
  * down, and does no per-event work beyond remembering which activity and
- * title are in front.
+ * title are in front ([LastWindow]; not for a sensitive or payment app).
  *
  * Not kept: the donor's tier ladder that sent a screenshot when the tree was
  * empty. Here a screenshot is never a fallback (docs/23 §6); the ladder is
@@ -32,8 +32,7 @@ import kotlin.coroutines.resume
  * re-checked by the device guard before anything calls into it.
  */
 class JarvisAccessibilityService : AccessibilityService() {
-    @Volatile
-    private var lastWindow: Triple<String, String?, String?>? = null
+    private val lastWindow = LastWindow { isProtected(it) }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -44,7 +43,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
-        lastWindow = Triple(pkg, event.className?.toString(), event.text?.firstOrNull()?.toString())
+        lastWindow.changed(pkg, event.className?.toString()) { event.text?.firstOrNull()?.toString() }
     }
 
     override fun onInterrupt() = Unit
@@ -58,10 +57,8 @@ class JarvisAccessibilityService : AccessibilityService() {
     fun foreground(): ForegroundWindow? {
         val root = rootInActiveWindow ?: return null
         val pkg = root.packageName?.toString() ?: return null
-        // Activity and title only if the last window-state event was for the
-        // same app; never another app's.
-        val window = lastWindow?.takeIf { it.first == pkg }
-        return ForegroundWindow(pkg, window?.second, window?.third, NodeInfoAdapter(root))
+        val (activity, title) = lastWindow.of(pkg)
+        return ForegroundWindow(pkg, activity, title, NodeInfoAdapter(root))
     }
 
     /** `accessibility.global_action` — the closed set the mapping allows. */
@@ -159,6 +156,10 @@ class JarvisAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: JarvisAccessibilityService? = null
             private set
+
+        /** Whether an app is classified sensitive or payment (the app graph supplies the cached policy). */
+        @Volatile
+        var isProtected: (String) -> Boolean = { false }
 
         private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 

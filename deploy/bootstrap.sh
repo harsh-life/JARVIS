@@ -106,10 +106,19 @@ if [ ! -x "$JARVIS_HOME/.venv/bin/python" ]; then
     say "creating $JARVIS_HOME/.venv with $("$PYTHON" -V 2>&1)"
     "$PYTHON" -m venv "$JARVIS_HOME/.venv"
 fi
-if ! "$JARVIS_HOME/.venv/bin/python" -c "import server, mem0" >/dev/null 2>&1; then
-    say "installing JARVIS with the memory stack"
-    "$JARVIS_HOME/.venv/bin/pip" install --quiet --upgrade pip
-    "$JARVIS_HOME/.venv/bin/pip" install --quiet -e "$JARVIS_HOME[memory]"
+#    Dependencies come only from deploy/requirements.lock — exact versions,
+#    each checked against its hash — and are installed again whenever that file
+#    changes, so an upgrade brings the versions it was tested with.
+LOCK="$JARVIS_HOME/deploy/requirements.lock"
+LOCK_MARK="$JARVIS_HOME/.venv/.jarvis-requirements.sha256"
+LOCK_HASH="$(sha256sum "$LOCK" | cut -d' ' -f1)"
+if [ "$(cat "$LOCK_MARK" 2>/dev/null || true)" != "$LOCK_HASH" ] \
+    || ! "$JARVIS_HOME/.venv/bin/python" -c "import server, mem0" >/dev/null 2>&1; then
+    say "installing JARVIS with the memory stack (deploy/requirements.lock)"
+    rm -f "$LOCK_MARK"
+    "$JARVIS_HOME/.venv/bin/pip" install --quiet --require-hashes -r "$LOCK"
+    "$JARVIS_HOME/.venv/bin/pip" install --quiet --no-deps --no-build-isolation -e "$JARVIS_HOME"
+    printf '%s\n' "$LOCK_HASH" > "$LOCK_MARK"
 fi
 chmod -R u+rwX,go+rX,go-w "$JARVIS_HOME"
 chmod 0755 "$JARVIS_HOME/deploy/jarvis-start.sh"

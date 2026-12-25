@@ -21,11 +21,15 @@ from fastapi import APIRouter, Depends, Response, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from server.auth.errors import StepUpRequired
+from server.auth.sessions import ResolvedSession
 from server.capabilities.grants import CapabilityGrantRefused
+from server.capabilities.registry import UnknownCapability, lookup
 from server.gateway.deps import (
     get_audit_logger,
     get_db_session,
     get_principal,
+    get_resolved_session,
     get_security_core,
 )
 from server.gateway.errors import AppError
@@ -34,10 +38,18 @@ from server.security.audit import AuditLogger
 from server.security.events import AuditAction
 from shared.schemas.authorization import Principal
 from shared.schemas.capability import CapabilityGrant as CapabilityGrantContract
-from shared.schemas.enums import AuditActor, AuditResult, CapabilityScopeType
+from shared.schemas.enums import AuditActor, AuditResult, CapabilityScopeType, RiskCategory
 from shared.schemas.errors import ErrorCode
 
 router = APIRouter(tags=["capabilities"])
+
+
+def _always_irreversible(capability: str) -> bool:
+    try:
+        tiers = lookup(capability).operations.values()
+    except UnknownCapability:
+        return False  # the grant service refuses it
+    return all(tier is RiskCategory.HIGH_IRREVERSIBLE for tier in tiers)
 
 
 class GrantRequest(BaseModel):
@@ -94,7 +106,7 @@ async def grant_capability(
     body: GrantRequest,
     session: AsyncSession = Depends(get_db_session),
     core: SecurityCore = Depends(get_security_core),
-    principal: Principal = Depends(get_principal),
+    resolved: ResolvedSession = Depends(get_resolved_session),
     audit: AuditLogger = Depends(get_audit_logger),
 ) -> CapabilityGrantContract:
     """PERM-002 — user consent creates a capability grant.
@@ -106,7 +118,21 @@ async def grant_capability(
 
     A graph-scoped grant additionally requires the caller to be that graph's
     owner (04 §2 D2: administering graph-level configuration is owner-only).
+
+    A capability whose every operation is `high_irreversible` also needs a recent
+    re-attestation: each use of it does, and so should the standing consent.
     """
+
+    principal = resolved.principal
+    if _always_irreversible(body.capability):
+        try:
+            core.sessions.require_reattestation(resolved)
+        except StepUpRequired as exc:
+            await audit.record(actor=AuditActor.USER, action=AuditAction.STEP_UP_REQUIRED,
+                               resource=f"auth:step_up:{exc.reason}"[:128], result=AuditResult.BLOCKED,
+                               user_id=principal.user_id, device_id=principal.device_id,
+                               session_id=principal.session_id)
+            raise
 
     own_ids = {
         CapabilityScopeType.USER: principal.user_id,

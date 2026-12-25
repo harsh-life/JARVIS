@@ -63,6 +63,12 @@ class PendingStep:
     # The narrowing the proposal itself named (before the tool's natural scope
     # was merged in) — what a later re-authorization must match again.
     requested_scope: dict[str, str] | None = None
+    # Set when the user may answer "ask once": the site whose further reads this
+    # approval can also cover, in every task of theirs.
+    remember_site: str | None = None
+    # What the runtime raised the tier to when it asked (an outside request
+    # after private data), so the approval is checked against the same tier.
+    minimum_tier: RiskCategory | None = None
 
     def expired(self, now: datetime | None = None) -> bool:
         return (now or datetime.now(timezone.utc)) >= self.expires_at
@@ -100,6 +106,17 @@ class TaskState:
     # The user's own request, verbatim — one of the two inputs memory extraction
     # may use (docs/21 §3). Never the hydrated context or any observation.
     user_input: str = ""
+    # Set once, never cleared. `private_data`: something private to the user (a
+    # memory, a file, a screen) has been in front of the model, so an outside
+    # request could carry it out. `outside_text`: anything besides the user's
+    # own request has, so the answer may repeat words the user never said.
+    private_data: bool = False
+    outside_text: bool = False
+    # Set once, never cleared: a sensitive or payment app has been opened, so the
+    # user's "ask once" answers no longer apply in this task.
+    protected_app_seen: bool = False
+    # Apps whose reading the user declined: not proposed to them again in this task.
+    declined_reads: set[str] = field(default_factory=set)
     messages: list[ChatMessage] = field(default_factory=list)
     activations: list[Activation] = field(default_factory=list)
     iterations: int = 0

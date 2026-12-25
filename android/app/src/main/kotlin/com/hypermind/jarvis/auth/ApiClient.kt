@@ -388,6 +388,7 @@ class ApiClient(
         taskId: String,
         confirmationToken: String,
         approve: Boolean,
+        rememberSite: Boolean = false,
     ): TaskView =
         raw(
             Request
@@ -398,6 +399,8 @@ class ApiClient(
                     buildJsonObject {
                         put("confirmation_token", confirmationToken)
                         put("approve", approve)
+                        // Sent only when chosen: the server names the site itself.
+                        if (approve && rememberSite) put("remember_site", true)
                     }.toString().toRequestBody(JSON),
                 ).build(),
             taskHttp,
@@ -408,6 +411,9 @@ class ApiClient(
 
     /** OD-CHAR-4: the read-only activity report. */
     val activity: ActivityApi get() = ActivityApi(http, ::api)
+
+    /** HARD-AI-4: the user's "ask once" answers for websites. */
+    val sites: SitesApi get() = SitesApi(http, ::api)
 
     private fun raw(
         request: Request,

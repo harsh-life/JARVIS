@@ -87,7 +87,9 @@ async def validation_exception_handler(
         message="request body failed validation",
         http_status=http_status,
         retryable=retryable,
-        details={"errors": exc.errors()},
+        # What is wrong and where, never the value: `input` can hold a credential,
+        # and `ctx` an exception object that has no JSON form.
+        details={"errors": [{key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()]},
     )
 
 
