@@ -64,8 +64,11 @@ class PendingStep:
     # was merged in) — what a later re-authorization must match again.
     requested_scope: dict[str, str] | None = None
     # Set when the user may answer "ask once": the site whose further reads this
-    # approval can also cover, for this task only.
+    # approval can also cover, in every task of theirs.
     remember_site: str | None = None
+    # What the runtime raised the tier to when it asked (an outside request
+    # after private data), so the approval is checked against the same tier.
+    minimum_tier: RiskCategory | None = None
 
     def expired(self, now: datetime | None = None) -> bool:
         return (now or datetime.now(timezone.utc)) >= self.expires_at
@@ -109,9 +112,8 @@ class TaskState:
     # own request has, so the answer may repeat words the user never said.
     private_data: bool = False
     outside_text: bool = False
-    # Sites the user chose to be asked about once: their reads run without a new
-    # approval until the task ends or it opens a protected (sensitive or payment) app.
-    approved_sites: set[str] = field(default_factory=set)
+    # Set once, never cleared: a sensitive or payment app has been opened, so the
+    # user's "ask once" answers no longer apply in this task.
     protected_app_seen: bool = False
     # Apps whose reading the user declined: not proposed to them again in this task.
     declined_reads: set[str] = field(default_factory=set)

@@ -105,7 +105,7 @@ async def test_ask_once_covers_further_reads_of_that_site_only(make_harness, too
     assert net.operations() == ["get", "get", "get"]
     assert other["pending"]["remember_site"] == "https://other.example"
     accepted = await h.rows(AuditEventRow, AuditEventRow.action == "confirmation.accepted")
-    assert [r.resource for r in accepted].count("tool:net.request.get:site_for_task") == 1
+    assert [r.resource for r in accepted].count("tool:net.request.get:ask_once") == 1
 
 
 async def test_ask_once_never_covers_sending(make_harness, tools, net):
@@ -121,15 +121,96 @@ async def test_ask_once_never_covers_sending(make_harness, tools, net):
     assert again["pending"]["operation"] == "post" and net.operations() == ["get", "post"]
 
 
-async def test_ask_once_ends_with_the_task(make_harness, tools, net):
+SITES = "/api/v1/approved-sites"
+
+
+async def reads_privately_then(h, actor, *steps):
+    """A new task that reads a private file, then takes `steps`."""
+
+    f = await h.file(actor, None, Visibility.PRIVATE, f"{uuid.uuid4().hex}.txt")
+    h.model.push(ask("file.read"), ask("net.request"), call("files.read", "read_file", ref=f), *steps)
+    return await h.submit(actor)
+
+
+async def with_ask_once(h, actor):
+    paused = await paused_after_a_private_read(h, actor)
+    h.model.push(final())
+    done = await h.confirm(actor, paused["task_id"], paused["confirmation_token"], extra_body=ONCE)
+    assert done.status_code == 200
+
+
+async def test_ask_once_holds_in_every_later_task(make_harness, tools, net):
+    h = await make_harness(extra_tools=tools)
+    alice = await h.user("alice")
+    await with_ask_once(h, alice)
+    later = await reads_privately_then(h, alice, get("https://site.example/later"), final())
+    assert later.status_code == 200 and net.operations() == ["get", "get"]
+    # Another site, and sending to this one, are still asked about.
+    other = pending_of(await reads_privately_then(h, alice, get("https://other.example/")))
+    assert other["pending"]["remember_site"] == "https://other.example"
+    post = pending_of(await reads_privately_then(
+        h, alice, call("net.request", "post", args={"url": URL, "body": "x"})))
+    assert post["pending"]["operation"] == "post" and net.operations() == ["get", "get"]
+
+
+async def test_ask_every_time_is_asked_again_in_the_next_task(make_harness, tools, net):
     h = await make_harness(extra_tools=tools)
     alice = await h.user("alice")
     paused = await paused_after_a_private_read(h, alice)
     h.model.push(final())
-    done = await h.confirm(alice, paused["task_id"], paused["confirmation_token"], extra_body=ONCE)
-    assert done.status_code == 200
-    await paused_after_a_private_read(h, alice, grants=False)
+    await h.confirm(alice, paused["task_id"], paused["confirmation_token"])
+    pending_of(await reads_privately_then(h, alice, GET))
+    assert (await h.client.get(SITES, headers=alice.auth)).json() == {"items": []}
+
+
+async def test_one_users_ask_once_is_not_anothers(make_harness, tools, net):
+    h = await make_harness(extra_tools=tools)
+    alice, bob = await h.user("alice"), await h.user("bob")
+    await with_ask_once(h, alice)
+    await paused_after_a_private_read(h, bob)
     assert net.operations() == ["get"]
+    assert (await h.client.get(SITES, headers=bob.auth)).json() == {"items": []}
+    removed = await h.client.delete(SITES, params={"site": "https://site.example"}, headers=bob.auth)
+    assert removed.status_code == 404
+    assert len((await h.client.get(SITES, headers=alice.auth)).json()["items"]) == 1
+
+
+async def test_removing_a_site_goes_back_to_asking_even_in_a_running_task(make_harness, tools, net):
+    h = await make_harness(extra_tools=tools)
+    alice = await h.user("alice")
+    paused = await paused_after_a_private_read(h, alice)
+    h.model.push(call("net.request", "post", args={"url": URL, "body": "x"}))
+    post = pending_of(await h.confirm(alice, paused["task_id"], paused["confirmation_token"], extra_body=ONCE))
+    listed = (await h.client.get(SITES, headers=alice.auth)).json()["items"]
+    assert [item["site"] for item in listed] == ["https://site.example"]
+    removed = await h.client.delete(SITES, params={"site": "https://site.example"}, headers=alice.auth)
+    assert removed.status_code == 204
+    h.model.push(GET)
+    asked = pending_of(await h.confirm(alice, post["task_id"], post["confirmation_token"]))
+    assert asked["pending"]["operation"] == "get" and net.operations() == ["get", "post"]
+    assert await h.rows(AuditEventRow, AuditEventRow.resource == "approved_site")
+
+
+async def test_two_tasks_may_both_ask_once_for_the_same_site(make_harness, tools, net):
+    h = await make_harness(extra_tools=tools)
+    alice = await h.user("alice")
+    first = await paused_after_a_private_read(h, alice)
+    second = await paused_after_a_private_read(h, alice, grants=False)
+    for paused in (first, second):
+        h.model.push(final())
+        done = await h.confirm(alice, paused["task_id"], paused["confirmation_token"], extra_body=ONCE)
+        assert done.status_code == 200
+    assert net.operations() == ["get", "get"]
+    assert len((await h.client.get(SITES, headers=alice.auth)).json()["items"]) == 1
+
+
+async def test_the_list_needs_a_signed_in_user_and_cannot_be_added_to(make_harness, tools):
+    h = await make_harness(extra_tools=tools)
+    alice = await h.user("alice")
+    assert (await h.client.get(SITES)).status_code == 401
+    added = await h.client.post(SITES, json={"site": "https://site.example"}, headers=alice.auth)
+    assert not added.is_success
+    assert (await h.client.get(SITES, headers=alice.auth)).json() == {"items": []}
 
 
 async def test_declining_remembers_nothing(make_harness, tools, net):

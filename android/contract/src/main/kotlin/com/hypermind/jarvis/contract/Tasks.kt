@@ -201,8 +201,8 @@ object ConfirmationText {
                 question = "May I read this page?",
                 details = pending.arguments.map { (key, value) -> argument(key, value) },
                 explanation =
-                    "\"Ask once\" lets JARVIS read any page of $site until this task ends. " +
-                        "Sending something to it still asks.",
+                    "\"Ask once\" lets JARVIS read any page of $site in all your tasks without asking again. " +
+                        "Sending something to it still asks. You can undo this under App permissions.",
             )
         }
 

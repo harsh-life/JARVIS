@@ -1507,13 +1507,15 @@ class AgentRuntime:
 
         if state.tool_calls >= self._max_tool_calls(state):
             raise _Stop(AgentFailureCode.MAX_TOOL_CALLS)
+        minimum_tier = await self._minimum_tier(env, state, handle.required_capability, call.operation,
+                                                call.arguments)
         request = ActionRequest(
             principal=state.principal, graph_id=state.graph_id, task_id=state.task_id,
             capability=handle.required_capability, capability_operation=call.operation,
             resource_type=resource_type, operation=operation, resource_ref=resource_ref,
             arguments=self._bound_arguments(handle.tool_id, call.operation, platform, call.arguments, scope),
             resource_scope=scope,
-            minimum_tier=self._minimum_tier(state, handle.required_capability, call.operation, call.arguments),
+            minimum_tier=minimum_tier,
         )
         verdict = await env.security.authorize_action(request)
         self._trace(state, "authz.decision", resource=resource, decision=verdict.decision.value,
@@ -1541,6 +1543,7 @@ class AgentRuntime:
                 resource_type=resource_type, resource_operation=operation, requested_scope=call.scope,
                 remember_site=self._rememberable_site(state, handle.required_capability, call.operation,
                                                       call.arguments),
+                minimum_tier=minimum_tier,
             )
             return await self._pause(env, state)
         if not verdict.allowed:
@@ -1624,7 +1627,9 @@ class AgentRuntime:
             ),
             resource_scope=pending.resource_scope,
             confirmation_token=pending.token,
-            minimum_tier=self._minimum_tier(state, pending.capability, pending.operation or "", pending.arguments),
+            # Not looked up again: an "ask once" given elsewhere meanwhile must
+            # not change the tier this approval was issued for.
+            minimum_tier=pending.minimum_tier,
         ))
         if verdict.needs_confirmation:
             raise ConfirmationMismatch()
@@ -1643,19 +1648,18 @@ class AgentRuntime:
         await self._event(env, state, AgentEvent.CONFIRMATION_ACCEPTED, AuditResult.SUCCESS,
                           resource=self._pending_resource(pending), decision=verdict.decision)
         if remember_site and pending.remember_site is not None:
-            state.approved_sites.add(pending.remember_site)
+            await env.security.approve_site(principal=state.principal, site=pending.remember_site)
             await self._event(env, state, AgentEvent.CONFIRMATION_ACCEPTED, AuditResult.SUCCESS,
-                              resource=f"{self._pending_resource(pending)}:site_for_task", decision=verdict.decision)
+                              resource=f"{self._pending_resource(pending)}:ask_once", decision=verdict.decision)
             state.messages.append(ctx.observation(
-                f"The user allowed further reads of {pending.remember_site} in this task without asking again.",
+                f"The user allowed further reads of {pending.remember_site} without asking again.",
                 limit=self._bounds.max_observation_chars,
             ))
         if pending.capability != NETWORK_CAPABILITY and self._own_tier(env, pending) is not pending.risk_category:
             # The app's classification raised this above the operation's own
             # tier: a sensitive or payment app. What it shows must not leave
-            # under an earlier "ask once".
+            # under an "ask once" answer.
             state.protected_app_seen = True
-            state.approved_sites.clear()
         remaining_seconds = self._wall_clock(state) - state.run_seconds_used
         platform = pending.platform or ExecutionPlatform.SERVER
         output = await self._execute(env, state, handle, pending.operation or "", platform,
@@ -1675,19 +1679,20 @@ class AgentRuntime:
             operation=pending.resource_operation or Operation.CREATE,
         )
 
-    @staticmethod
-    def _minimum_tier(state: TaskState, capability: str, operation: str,
-                      arguments: Mapping[str, Any]) -> RiskCategory | None:
+    async def _minimum_tier(self, env: TaskEnvironment, state: TaskState, capability: str, operation: str,
+                            arguments: Mapping[str, Any]) -> RiskCategory | None:
         """Any outside request, a read included, can carry data in its URL. Once
         the task has seen private data the person approves each one, with its
-        exact URL, unless they chose "ask once" for its site; an unattended run
-        is refused by the engine instead."""
+        exact URL, unless they answered "ask once" for its site, in this task or
+        an earlier one; an unattended run is refused by the engine instead.
+        Asked of the store each time, so taking the answer back works at once."""
 
-        if capability == NETWORK_CAPABILITY and state.private_data:
-            if operation == NETWORK_READ and site_of(arguments.get("url")) in state.approved_sites:
-                return None
-            return RiskCategory.CONSEQUENTIAL
-        return None
+        if capability != NETWORK_CAPABILITY or not state.private_data:
+            return None
+        site = self._rememberable_site(state, capability, operation, arguments)
+        if site is not None and await env.security.site_approved(principal=state.principal, site=site):
+            return None
+        return RiskCategory.CONSEQUENTIAL
 
     @staticmethod
     def _rememberable_site(state: TaskState, capability: str, operation: str,

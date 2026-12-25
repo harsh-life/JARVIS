@@ -13,6 +13,7 @@ there is no authorization logic here of its own:
 | `holds_standing_grant` | `CapabilityGrantService.has_capability` (D5)   |
 | `activate_for_task`    | `CapabilityGrantService.grant` (TASK scope)    |
 | `deactivate_task`      | `CapabilityGrantService.revoke`                |
+| `site_approved`, `approve_site` | `server/capabilities/approved_sites.py` (HARD-AI-4) |
 | `invalidate_confirmations` | `ConfirmationService.invalidate_for_task` (18 §5.3) |
 | `record`               | `AuditLogger.record` (01 §11.1)                |
 | `settle_break_glass`   | `BreakGlassRegistry.end_task` / `drain` → `AuditLogger.record` (20 §2.4) |
@@ -36,6 +37,7 @@ from server.agent.ports import (
     IssuedConfirmation,
     Verdict,
 )
+from server.capabilities import approved_sites
 from server.capabilities.floor import floor_category_for_capability
 from server.composition.break_glass import BreakGlassEvent, BreakGlassRegistry, EndReason, EventKind
 from server.capabilities.registry import is_registered, lookup
@@ -313,6 +315,12 @@ class RuntimeSecurityAdapter:
                 self._session, grant_id=grant_id, revoked_by=principal.user_id
             )
         return len(rows)
+
+    async def site_approved(self, *, principal: AnyPrincipal, site: str) -> bool:
+        return await approved_sites.is_approved(self._session, user_id=principal.user_id, site=site)
+
+    async def approve_site(self, *, principal: Principal, site: str) -> None:
+        await approved_sites.approve(self._session, user_id=principal.user_id, site=site)
 
     async def invalidate_confirmations(self, *, principal: Principal, task_id: uuid.UUID) -> int:
         return await self._core.confirmations.invalidate_for_task(

@@ -31,6 +31,7 @@ from server.gateway.routers import admin as admin_routes
 from server.gateway.routers import (
     agent,
     agents,
+    approved_sites,
     auth,
     capabilities,
     control,
@@ -166,6 +167,7 @@ def create_app(
     v1.include_router(sessions.router)
     v1.include_router(graphs.router)
     v1.include_router(capabilities.router)
+    v1.include_router(approved_sites.router)
     v1.include_router(agent.router)
     v1.include_router(agents.router)
     v1.include_router(control.router)

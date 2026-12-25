@@ -167,6 +167,16 @@ class SecurityPort(Protocol):
 
     async def deactivate_task(self, *, principal: Principal, task_id: uuid.UUID) -> int: ...
 
+    async def site_approved(self, *, principal: Principal, site: str) -> bool:
+        """Did this user answer "ask once" for reads of `site`, in any task, and
+        not take it back since?"""
+        ...
+
+    async def approve_site(self, *, principal: Principal, site: str) -> None:
+        """Keep that answer. Called only after the engine verified the user's own
+        approval of a read of `site`."""
+        ...
+
     async def invalidate_confirmations(self, *, principal: Principal, task_id: uuid.UUID) -> int:
         """Spend every still-unused confirmation token bound to this task, so no
         token outlives the task it was issued for (18 §5.3 step 3)."""

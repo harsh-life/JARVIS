@@ -255,6 +255,17 @@ class CapabilityGrant(Base):
     )
 
 
+class ApprovedSite(Base):
+    """A site (`scheme://host[:port]`) this user answered "ask once" for: its
+    pages may be read in any of their tasks without a new approval (HARD-AI-4)."""
+
+    __tablename__ = "approved_sites"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.user_id"), primary_key=True)
+    site: Mapped[str] = mapped_column(String(300), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class SecretReference(Base):
     """Metadata only — see module docstring. There is deliberately no
     column here, or anywhere in this file, capable of holding a secret

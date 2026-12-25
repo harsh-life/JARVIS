@@ -86,8 +86,8 @@ class ConfirmRequest(BaseModel):
 
     confirmation_token: str = Field(min_length=1, max_length=512)
     approve: bool
-    # "Ask once": also allow further reads of the pending action's `remember_site`
-    # for this task. The server takes the site from the action, never from here,
+    # "Ask once": also allow further reads of the pending action's `remember_site`,
+    # in every task, until the user removes it (`/approved-sites`). The server takes the site from the action, never from here,
     # and an action that offers none is approved on its own.
     remember_site: bool = False
 

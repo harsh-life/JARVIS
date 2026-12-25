@@ -58,6 +58,7 @@ import com.hypermind.jarvis.contract.VoiceConfigView
 import com.hypermind.jarvis.contract.VoicePlacement
 import com.hypermind.jarvis.overlay.AppForeground
 import com.hypermind.jarvis.overlay.OverlayController
+import com.hypermind.jarvis.permissions.ApprovedSites
 import com.hypermind.jarvis.permissions.GridSync
 import com.hypermind.jarvis.presentation.PresentationText
 import com.hypermind.jarvis.presentation.VoiceActivity
@@ -85,6 +86,7 @@ import com.hypermind.jarvis.ui.TaskPanelActions
 import com.hypermind.jarvis.ui.ThoughtCloud
 import com.hypermind.jarvis.ui.UserActionIntents
 import com.hypermind.jarvis.ui.VoiceControls
+import com.hypermind.jarvis.ui.Websites
 import com.hypermind.jarvis.ui.theme.JarvisTheme
 import com.hypermind.jarvis.voice.AndroidOnDeviceRecognizer
 import com.hypermind.jarvis.voice.AndroidSpeechEngine
@@ -339,7 +341,10 @@ class MainActivity : FragmentActivity() {
                 }
                 DeviceStatusPanel(presentation.deviceContext) { action -> onUserAction(graph, action) }
             }
-            TAB_PERMISSIONS -> Grid(app)
+            TAB_PERMISSIONS -> {
+                Websites(remember { ApprovedSites(graph::api) { graph.sessions.accessToken().first } })
+                Grid(app)
+            }
             else -> {
                 if (graph.pushOffered) PushToggle(app)
                 OverlayToggle(app)

@@ -199,7 +199,7 @@ async def test_a_declined_read_is_not_asked_again_in_that_task(make_harness, sco
     assert "declined reading that app" in h.model.all_text()
 
 
-async def test_opening_a_protected_app_ends_ask_once(make_harness):
+async def test_ask_once_does_not_apply_once_a_protected_app_is_open(make_harness):
     net = RecordingAdapter("net")
     tool = dataclasses.replace(
         net_request_tool(object(), egress_policy=EgressPolicy(destinations=frozenset({"site.example"}))),
@@ -228,6 +228,10 @@ async def test_opening_a_protected_app_ends_ask_once(make_harness):
     assert after["pending"]["capability"] == "net.request"
     assert after["pending"]["remember_site"] is None
     assert net.operations() == ["get", "get"]
+    # The answer itself stays: it applies again in the next task.
+    h.model.push(ask("app.interact", scope=plain), ask("net.request"), read(plain), fetch, final())
+    assert (await h.submit(alice)).status_code == 200
+    assert net.operations() == ["get", "get", "get"]
 
 
 async def test_a_tap_in_a_sensitive_app_needs_confirmation(make_harness):

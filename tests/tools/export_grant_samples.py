@@ -17,6 +17,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from server.gateway.routers.approved_sites import ApprovedSiteList, ApprovedSiteView
 from server.gateway.routers.capabilities import GrantListResponse, GrantRequest
 from shared.schemas.capability import CapabilityGrant
 from shared.schemas.enums import CapabilityScopeType
@@ -56,8 +57,14 @@ def listing() -> dict:
     return GrantListResponse(items=items).model_dump(mode="json")
 
 
+def approved_sites() -> dict:
+    sites = ("https://news.example", "https://wiki.example:8443")
+    return ApprovedSiteList(items=[ApprovedSiteView(site=s, created_at=WHEN) for s in sites]).model_dump(mode="json")
+
+
 def render_file() -> str:
-    doc = {"device_id": str(DEVICE), "grant_request": request(), "grant_list": listing()}
+    doc = {"device_id": str(DEVICE), "grant_request": request(), "grant_list": listing(),
+           "approved_site_list": approved_sites()}
     return json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
 
 

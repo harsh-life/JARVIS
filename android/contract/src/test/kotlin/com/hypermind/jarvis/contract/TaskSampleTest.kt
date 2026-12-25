@@ -83,7 +83,8 @@ class TaskSampleTest {
     fun `a web read offers ask once for the server's site, and nothing else does`() {
         val read = (view("awaiting_web_read") as TaskView.NeedsConfirmation).pending
         val choice = ConfirmationText.siteChoice(read)!!
-        assertTrue(choice.explanation.contains("https://news.example until this task ends"))
+        assertTrue(choice.explanation.contains("https://news.example in all your tasks"))
+        assertTrue(choice.explanation.contains("undo this under App permissions"))
         assertEquals(listOf("url: \"https://news.example/today?topic=space\""), choice.details)
         for (other in listOf("awaiting_confirmation", "awaiting_step_up", "awaiting_protected_read")) {
             assertNull(ConfirmationText.siteChoice((view(other) as TaskView.NeedsConfirmation).pending))

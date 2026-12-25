@@ -16,11 +16,13 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import uuid
 from datetime import timedelta
 
 import pytest
 
+from server.capabilities import approved_sites
 from server.security.events import AuditAction
 from server.security.superuser import SUPERUSER_TOKEN_ENV
 from server.storage.models import (
@@ -32,11 +34,20 @@ from server.storage.models import (
     StandingDelegationRow,
     UsageEvent,
 )
-from tests.agents.harness import API, TERMS, delegation_url
-from tests.agents.test_unattended_runs import _occurrences, _runs, _setup, _tick
-from tests.agents.harness import UNATTENDED_ON
+from server.tools.platforms import net_request_tool
+from shared.schemas.agent import ExecutionPlatform
+from shared.schemas.enums import Visibility
+from shared.schemas.execution import EgressPolicy
+from tests.agents.harness import ALLOWED_HOST, API, TERMS, UNATTENDED_DRAFT, UNATTENDED_ON, delegation_url
+from tests.agents.test_unattended_runs import (
+    _occurrences,
+    _runs,
+    _setup,
+    _tick,
+    _unattended_confirmations,
+)
 from tests.evaluation.conftest import SU, TOKEN
-from tests.runtime.conftest import ask, final
+from tests.runtime.conftest import Fact, RecordingAdapter, ask, call, final
 
 CONTROL = "/api/v1/admin/control"
 
@@ -228,3 +239,35 @@ async def test_nothing_in_the_api_writes_a_notice_or_a_delegation_for_an_agent(h
     assert {p for p in paths if "delegation" in p} == {"/api/v1/agents/{agent_id}/delegation"}
     assert set(paths["/api/v1/agents/{agent_id}/delegation"]) == {"get", "post", "delete"}
     assert not any("notice" in p or "unattended" in p or "trigger" in p for p in paths)
+
+
+# ── "ask once" answers in unattended runs (HARD-AI-4) ─────────────────────
+
+
+@pytest.mark.parametrize("answered, fetched", [(False, []), (True, ["get"])])
+async def test_a_run_that_holds_private_data_fetches_only_from_sites_answered_ask_once(
+    make_harness, answered, fetched
+):
+    net = RecordingAdapter("net")
+    tool = dataclasses.replace(
+        net_request_tool(object(), egress_policy=EgressPolicy(destinations=frozenset({ALLOWED_HOST}))),
+        adapters={ExecutionPlatform.SERVER: net})
+    h = await make_harness(config=UNATTENDED_ON, extra_tools=[tool])
+    alice = await h.user("alice")
+    draft = {**UNATTENDED_DRAFT, "requested_abilities": ["read_web_allowlisted", "read_user_memory"]}
+    agent, row = await _setup(h, alice, draft=draft)
+    await h.grant(alice, "net.request")
+    h.memory.add(Fact(owner=alice.user_id, content="The user follows security advisories.",
+                      visibility=Visibility.PRIVATE, graph_id=None))
+    if answered:
+        async with h.storage.session() as s:
+            await approved_sites.approve(s, user_id=alice.user_id, site=f"https://{ALLOWED_HOST}")
+            await s.commit()
+    h.model.push(ask("net.request"), call("net.request", "get", args={"url": f"https://{ALLOWED_HOST}/feed"}),
+                 final("done"))
+    [first] = _occurrences(row, 1)
+    await _tick(h, first + timedelta(minutes=1))
+    [run] = await _runs(h, agent["agent_id"])
+    assert run.status == "completed" and "follows security advisories" in h.model.all_text()
+    assert net.operations() == fetched
+    assert await _unattended_confirmations(h, agent["agent_id"]) == []

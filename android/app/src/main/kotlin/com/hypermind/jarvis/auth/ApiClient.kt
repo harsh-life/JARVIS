@@ -412,6 +412,9 @@ class ApiClient(
     /** OD-CHAR-4: the read-only activity report. */
     val activity: ActivityApi get() = ActivityApi(http, ::api)
 
+    /** HARD-AI-4: the user's "ask once" answers for websites. */
+    val sites: SitesApi get() = SitesApi(http, ::api)
+
     private fun raw(
         request: Request,
         client: OkHttpClient = http,

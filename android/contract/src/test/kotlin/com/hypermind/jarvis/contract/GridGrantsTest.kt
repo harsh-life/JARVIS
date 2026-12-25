@@ -118,6 +118,15 @@ class GridGrantsTest {
     }
 
     @Test
+    fun `the approved sites parse strictly`() {
+        val listing = doc.getValue("approved_site_list").toString()
+        val sites = ContractJson.decodeFromString(ApprovedSiteList.serializer(), listing).items
+        assertEquals(listOf("https://news.example", "https://wiki.example:8443"), sites.map { it.site })
+        val bad = listing.replace("\"site\"", "\"host\"")
+        assertTrue(runCatching { ContractJson.decodeFromString(ApprovedSiteList.serializer(), bad) }.isFailure)
+    }
+
+    @Test
     fun `an unexpected listing is refused rather than half-read`() {
         val bad = doc.getValue("grant_list").toString().replace("\"scope_type\"", "\"scope_kind\"")
         assertTrue(runCatching { ContractJson.decodeFromString(GrantList.serializer(), bad) }.isFailure)
