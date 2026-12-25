@@ -99,6 +99,12 @@ sudo git clone <this repository> /opt/jarvis
 sudo /opt/jarvis/deploy/bootstrap.sh
 ```
 
+Python packages come only from `deploy/requirements.lock`: exact versions, each
+checked against its hash. A changed lock is installed the next time the
+bootstrap runs. After changing a dependency in `pyproject.toml`, or to take
+updates, run `deploy/lock-requirements.sh` (needs `uv`) and commit the result;
+CI audits the lock for known vulnerabilities.
+
 It is idempotent — run it again after any change and it repeats only what is
 missing. It creates the `jarvis` system user and the directories above,
 builds the venv with the memory stack, installs `config.yaml` from
@@ -177,10 +183,20 @@ The edge throttle is per address. Behind it, the server bounds the one public
 endpoint that stores something: each `/api/v1/auth/oidc/start` keeps a
 login-state row, rows more than an hour past expiry are deleted as logins
 start, and above `security.rate_limits.oidc_pending_login_states` (default
-1000) unexpired, unused rows a start is `429 rate_limited`, logged as a
-warning (`hypermind.auth.login`), with nothing stored or audited. Reaching it
-means many addresses are starting logins at once; raise it only if that is real
-traffic.
+1000) unexpired, unused rows the oldest is dropped for the new one, logged as a
+warning (`hypermind.auth.login`). Reaching it means many addresses are starting
+logins at once; raise it only if that is real traffic. One address may start 20
+logins in 10 minutes (`429 rate_limited` above that). This relies on the proxy
+forwarding the client's address, as both setups below do; without it every
+caller looks like loopback and only the total applies.
+
+The server also bounds what any unauthenticated caller can make it do. Refused
+credentials are audited up to 20 rows a minute per address and 120 per kind,
+then counted, with the count written in a later row
+(`audit:not_recorded:<n>`); the refusal itself never changes. A request body
+over 1 MB is refused before it is parsed (voice uploads keep their own limit),
+and at most 256 device sockets, 8 per address, may be waiting to authenticate.
+These counters are in memory and per process.
 
 ### 5.1 Caddy (a host with a public address)
 

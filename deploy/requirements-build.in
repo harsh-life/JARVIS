@@ -1,0 +1,3 @@
+# What building the server's own package needs (pyproject.toml [build-system]),
+# locked with its dependencies in deploy/requirements.lock.
+setuptools>=68

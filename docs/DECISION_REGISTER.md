@@ -1047,6 +1047,22 @@ host. The mechanics are in `docs/ANDROID_RELEASE.md`.
 | REL-AND-2 | (implementation fact) An APK is release-ready only after `verifyRelease`: the operator's key (passwords from the environment only; a partial configuration is refused), `apksigner` verification with one non-debug signer and v2/v3, and the shipped manifest's App Link hosts re-checked. It writes a release record (APK SHA-256, signer certificate SHA-256 in `sha256_cert_fingerprints` form, schemes, hosts, commit), kept with the static-analysis report of the same APK. An unsigned release APK is for static analysis only. | `android/app/build.gradle.kts`, `docs/ANDROID_RELEASE.md` §3–4 |
 | OD-AND-ABI-1 | **OWNER DECISION, ratified 2026-12-12.** The supported Android ABIs are `arm64-v8a`, `armeabi-v7a` and `x86_64`. 32-bit `x86` is **not supported** for the animated character: the app still installs and runs there (other libraries ship `x86`), and the character keeps its static images through `RigNative`'s fallback. Why: no target device is 32-bit x86, the fallback is graceful and nothing security-relevant depends on the rig, and another target would add a Rust/NDK build and CI time for no user. Reversing it means adding the `i686-linux-android` target to `rigAbis` and CI. | `docs/PLATFORM_SUPPORT.md`, `docs/CHARACTER_RIG.md` §3 |
 
+## 2R. Request limits and private-data handling (implementation facts, 2026-12-25)
+
+Hardening from the 2026-12-25 OWASP and OWASP-LLM review. No new authority and
+no schema change.
+
+| ID | Decision | Where |
+|---|---|---|
+| HARD-AI-1 | Once a task has had private data in front of the model, every `net.request` (a read included) is at least `consequential`: the user approves each exact URL, and an unattended run is refused. The engine takes the raise as `AccessRequest.minimum_tier`, which can only raise. Fetched pages and model-tool results do not count as private; an agent's notebook does only if that agent can read private data. Activating the network capability shows its allowed hosts. **Behaviour change:** an unattended agent that hydrates user memory, or reads files, can no longer fetch afterwards. | `server/agent/runtime.py` (`_minimum_tier`), `server/graph/authorization.py`, `tests/runtime/test_private_data_egress.py` |
+| HARD-AI-2 | Automatic memory uses the final answer only when the task saw nothing but the user's request, and refuses facts that read as instructions. The instruction check is a word list, a second layer and not a guarantee. | `server/memory/extraction.py`, `server/memory/gate.py` |
+| HARD-AI-3 | Every line of untrusted text in a prompt starts with `\| `, so it cannot imitate a heading such as `USER REQUEST:`. | `server/agent/context.py` (`quote`) |
+| HARD-NET-3 | In-memory limits on what unauthenticated callers can cause: audit rows (capped, then counted), login starts per address, request bodies (1 MB, before parsing), sockets waiting to authenticate. At the login ceiling the oldest pending login is dropped; starts are no longer refused for everyone. | `server/security/unauthenticated.py`, `server/gateway/body_limit.py`, `server/auth/login.py`, `docs/DEPLOYMENT.md` §5 |
+| HARD-AUTH-2 | A device-proof nonce is stored only after the signature verifies, is at most 128 characters, and is deleted once expired. Granting `system.restricted` needs a recent re-attestation. | `server/auth/device.py`, `server/gateway/routers/capabilities.py` |
+| HARD-API-1 | `/docs`, `/redoc` and `/openapi.json` are not served; validation errors give the field and reason, never the submitted value. | `server/gateway/app.py`, `server/gateway/errors.py` |
+| HARD-APP-1 | Reading the screen or notifications of an app classified `sensitive` or `payment` needs confirmation. Unclassified apps keep the registry tier; the phone warns at the toggle. | `server/capabilities/app_classification.py`, `AppGrid.kt` |
+| HARD-DEP-1 | The host install uses `deploy/requirements.lock` (exact versions with hashes), audited in CI. | `deploy/bootstrap.sh`, `deploy/lock-requirements.sh` |
+
 ## 3. Genuinely unresolved owner decisions
 
 | ID | Question | Why it is the owner's |

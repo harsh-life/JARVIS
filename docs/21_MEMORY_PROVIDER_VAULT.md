@@ -87,7 +87,7 @@ This makes cross-user isolation structural (different scopes) *and* logical (the
 ## 3. What gets written, and when
 
 - `[LOCKED]` (`11` §4) only `fact_type ∈ {preference, past_request, stated_goal}`; default `visibility: private`; provenance recorded.
-- `[PROPOSED]` **source material for extraction:** the user's own input and the task's final answer only. **Raw tool observations are excluded** — a file the user asked JARVIS to read may contain a credential or someone else's data, and memory must not learn it.
+- `[PROPOSED]` **source material for extraction:** the user's own input and the task's final answer only. **Raw tool observations are excluded** — a file the user asked JARVIS to read may contain a credential or someone else's data, and memory must not learn it. The final answer is used only when the task saw nothing but the request; once a tool result, memory or vault text was in front of the model, facts come from the user's own input alone (HARD-AI-2).
 - `[PROPOSED]` **trigger:** runtime-owned extraction at task completion (`05` §9 "persists memory the task legitimately produced"). Explicit user adds via `POST /api/v1/memory` go through the same gate.
 - `[PROPOSED]` `graph_id` of an extracted fact = the task's active graph (the schema requires one); visibility stays `private`.
 - `[PROPOSED]` per-user switch `memory.writes_enabled` (default true) so a user can stop memory formation; listing/correcting/deleting stays available (`02` §7).
@@ -103,7 +103,8 @@ Every candidate passes, in order, before `add()`:
 2. **Emotional/relationship content:** `[PROPOSED]` a classifier step — model-assisted is allowed — whose result can only **reject**, never admit something the other checks rejected. Its failure rejects the candidate (fail-closed for writes). The enum alone cannot catch emotional text inside `content`.
 3. **Secrets:** secret-pattern detector (same patterns as the repository scan: API-key formats, private-key blocks, high-entropy tokens). A match rejects the candidate and audits `memory.write.blocked_secret` without the value.
 4. **Size and emptiness:** bounded length, non-empty (existing validator).
-5. **Duplicate:** exact or near-duplicate within the owner scope → update-in-place or skip.
+5. **Instructions:** an automatically formed fact that reads as an instruction (a link, "ignore earlier…", "do not ask", "pre-approved", "without confirmation") is rejected. A fact the user adds themselves is not held to this.
+6. **Duplicate:** exact or near-duplicate within the owner scope → update-in-place or skip.
 
 A rejected candidate is dropped, never coerced into a storable form.
 

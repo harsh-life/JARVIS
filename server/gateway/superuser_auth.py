@@ -136,10 +136,5 @@ async def get_superuser(
 
 
 async def _reject(audit: AuditLogger, resource: str) -> None:
-    await audit.record(
-        actor=AuditActor.SYSTEM,
-        action=AuditAction.SUPERUSER_REJECTED,
-        resource=resource,
-        result=AuditResult.BLOCKED,
-    )
+    await audit.record_unauthenticated(action=AuditAction.SUPERUSER_REJECTED, resource=resource)
     raise AppError(ErrorCode.UNAUTHENTICATED, "superuser authentication required")

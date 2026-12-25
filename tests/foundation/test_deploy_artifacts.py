@@ -172,6 +172,50 @@ def test_the_bootstrap_checks_every_prerequisite_before_changing_the_host():
     assert '"$PYTHON" -m venv' in text and "python3 -m venv" not in text
 
 
+def _locked() -> dict[str, str]:
+    lock = (DEPLOY / "requirements.lock").read_text(encoding="utf-8")
+    return dict(re.findall(r"^([a-z0-9][a-z0-9._-]*)(?:\[[^\]]*\])?==([^\s;\\]+)", lock, re.M))
+
+
+def test_the_lock_covers_and_satisfies_what_the_server_declares():
+    import tomllib
+
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    project = tomllib.loads((DEPLOY.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    declared = [*project["project"]["dependencies"], *project["project"]["optional-dependencies"]["memory"],
+                *project["build-system"]["requires"]]
+    locked = _locked()
+    for line in declared:
+        requirement = Requirement(line)
+        version = locked.get(canonicalize_name(requirement.name))
+        assert version is not None, f"{line} is not in deploy/requirements.lock: run deploy/lock-requirements.sh"
+        assert requirement.specifier.contains(version), f"{line} is locked at {version}"
+
+
+def test_every_locked_package_has_a_hash():
+    lock = (DEPLOY / "requirements.lock").read_text(encoding="utf-8")
+    entries = re.split(r"(?m)^(?=[a-z0-9])", lock)[1:]
+    assert len(entries) == len(re.findall(r"(?m)^[a-z0-9]", lock)) > 50
+    assert all("--hash=sha256:" in entry for entry in entries)
+
+
+def test_the_bootstrap_installs_only_from_the_lock():
+    text = (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8")
+    installs = [line.strip() for line in text.splitlines() if "/pip\" install" in line]
+    assert len(installs) == 2
+    assert '--require-hashes -r "$LOCK"' in installs[0]
+    assert "--no-deps --no-build-isolation" in installs[1]
+
+
+def test_the_device_socket_accepts_no_more_than_the_largest_frame():
+    from shared.schemas.device_channel import MAX_SCREENSHOT_FRAME_BYTES
+
+    start = (DEPLOY / "jarvis-start.sh").read_text(encoding="utf-8")
+    assert re.search(r"--ws-max-size (\d+)", start).group(1) == str(MAX_SCREENSHOT_FRAME_BYTES)
+
+
 def test_the_bootstrap_shows_the_kek_only_on_a_terminal():
     text = (DEPLOY / "bootstrap.sh").read_text(encoding="utf-8")
     block = text[text.index("# 5. The KEK"):text.index("# 5b.")]

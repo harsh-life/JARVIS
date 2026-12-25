@@ -154,6 +154,7 @@ class RuntimeSecurityAdapter:
                 arguments=request.arguments,
                 confirmation_token=request.confirmation_token,
                 resource_scope=request.resource_scope,
+                minimum_tier=request.minimum_tier,
             ),
             audit=self._audit,
         )

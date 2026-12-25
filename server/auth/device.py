@@ -59,6 +59,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
 )
+from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -93,6 +94,9 @@ PROOF_FRESHNESS = timedelta(seconds=120)
 # Nonces are retained a little longer than the freshness window, so a proof that
 # is still *within* the window always finds its nonce already recorded.
 NONCE_RETENTION = PROOF_FRESHNESS * 2
+
+# Clients send 128 random bits in base64url (22 characters).
+MAX_NONCE_CHARS = 128
 
 
 def _b64e(raw: bytes) -> str:
@@ -185,7 +189,7 @@ class DeviceProof:
         version, device_id, nonce, issued_at, signature = parts
         if version != PROOF_VERSION:
             raise InvalidDeviceProof("unsupported_version")
-        if not nonce:
+        if not nonce or len(nonce) > MAX_NONCE_CHARS:
             raise InvalidDeviceProof("malformed")
         try:
             return cls(
@@ -293,12 +297,7 @@ class DeviceService:
             if grant.platform is not None and grant.platform is not platform:
                 raise InvalidBootstrapToken("platform_mismatch")
         except Exception:
-            await audit.record(
-                actor=AuditActor.SYSTEM,
-                action=AuditAction.BOOTSTRAP_TOKEN_REJECTED,
-                resource="device:*",
-                result=AuditResult.BLOCKED,
-            )
+            await audit.record_unauthenticated(action=AuditAction.BOOTSTRAP_TOKEN_REJECTED, resource="device:*")
             raise
         user_id = grant.user_id
 
@@ -366,12 +365,7 @@ class DeviceService:
         try:
             device = await self._verify(session, raw_proof, audit)
         except Exception:
-            await audit.record(
-                actor=AuditActor.SYSTEM,
-                action=AuditAction.DEVICE_PROOF_REJECTED,
-                resource="device:*",
-                result=AuditResult.BLOCKED,
-            )
+            await audit.record_unauthenticated(action=AuditAction.DEVICE_PROOF_REJECTED, resource="device:*")
             raise
 
         device.last_seen = utcnow()
@@ -397,11 +391,9 @@ class DeviceService:
             raise InvalidDeviceProof("user_not_active")
 
         now = datetime.now(timezone.utc)
-        issued_at = datetime.fromtimestamp(proof.issued_at, tz=timezone.utc)
-        if abs((now - issued_at).total_seconds()) > PROOF_FRESHNESS.total_seconds():
+        # Whole seconds, compared as integers: any value a caller sends is safe.
+        if abs(int(now.timestamp()) - proof.issued_at) > PROOF_FRESHNESS.total_seconds():
             raise InvalidDeviceProof("stale_proof")
-
-        await self._record_nonce(session, device_id=device.device_id, nonce=proof.nonce, now=now)
 
         public_raw = await self._resolve_verifier(session, device, audit)
         try:
@@ -411,6 +403,9 @@ class DeviceService:
         except (InvalidSignature, ValueError) as exc:
             raise InvalidDeviceProof("bad_signature") from exc
 
+        # Only a proof the device really signed is remembered, so knowing a
+        # device id is not enough to store anything.
+        await self._record_nonce(session, device_id=device.device_id, nonce=proof.nonce, now=now)
         return device
 
     async def _record_nonce(
@@ -420,9 +415,12 @@ class DeviceService:
 
         Recorded via the primary key's uniqueness rather than a read-then-write:
         two concurrent replays of the same captured proof both pass a read, and
-        only one can insert.
+        only one can insert. This device's expired nonces are deleted first:
+        past `NONCE_RETENTION` the freshness check refuses their proofs anyway.
         """
 
+        await session.execute(delete(DeviceProofNonce).where(
+            DeviceProofNonce.device_id == device_id, DeviceProofNonce.expires_at < now))
         session.add(
             DeviceProofNonce(
                 nonce=nonce,

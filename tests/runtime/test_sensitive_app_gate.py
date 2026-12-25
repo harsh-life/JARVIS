@@ -4,7 +4,7 @@ End to end through the real runtime and engine: an unclassified app gets no UI
 control at all (not even a confirmation prompt), a sensitive app's UI
 operations need confirmation, a payment app's need confirmation *and*
 step-up, a screenshot is possible only in an app classified non-sensitive, and
-reading is never affected. The harness classifies `com.example` as
+reading a sensitive or payment app's screen or notifications needs confirmation. The harness classifies `com.example` as
 non-sensitive; the packages below are chosen per case.
 """
 
@@ -74,7 +74,7 @@ def test_nothing_is_classified_by_default_and_ui_control_is_denied():
     [("app.interact", "read_screen_element"), ("device.read", "read_screen"),
      ("device.read", "read_notification"), ("device.read", "read_battery")],
 )
-def test_reading_is_never_gated(capability, operation):
+def test_reading_an_unclassified_app_keeps_its_tier(capability, operation):
     policy = RiskPolicyAdapter()
     assert _denial(policy, capability, operation, UNCLASSIFIED) is None
     assert _tier(policy, capability, operation, UNCLASSIFIED) is RiskCategory.LOW_READ
@@ -95,6 +95,21 @@ def test_classification_only_ever_raises_a_tier():
     assert _tier(policy, "app.interact", "input_text", {"package_name": "com.example"}) is RiskCategory.CONSEQUENTIAL
     assert _denial(policy, "device.read", "capture_screenshot", BANK) == SCREENSHOT_NOT_PERMITTED
     assert _denial(policy, "device.read", "capture_screenshot", {"package_name": "com.example"}) is None
+
+
+@pytest.mark.parametrize("scope", [BANK, WALLET])
+def test_reading_a_sensitive_or_payment_app_needs_confirmation(scope):
+    policy = RiskPolicyAdapter(AppClassification(
+        non_sensitive=frozenset({"com.example"}), sensitive=frozenset({"com.bank.app"}),
+        payment=frozenset({"com.wallet.pay"}),
+    ))
+    reads = [("app.interact", "read_screen_element"), ("device.read", "read_screen"),
+             ("device.read", "read_notification")]
+    for capability, operation in reads:
+        assert _denial(policy, capability, operation, scope) is None
+        assert _tier(policy, capability, operation, scope) is RiskCategory.CONSEQUENTIAL
+        assert _tier(policy, capability, operation, {"package_name": "com.example"}) is RiskCategory.LOW_READ
+    assert _tier(policy, "device.read", "read_battery", {}) is RiskCategory.LOW_READ
 
 
 def test_a_package_cannot_be_classified_twice():
@@ -138,6 +153,16 @@ async def test_reading_an_unclassified_app_still_works(make_harness):
     resp = await h.submit(alice)
     assert resp.status_code == 200, resp.text
     assert [c.operation for c in h.ui.calls] == ["read_screen_element"]
+
+
+async def test_reading_a_sensitive_app_asks_first(make_harness):
+    h = await make_harness(config=CLASSIFICATION)
+    alice = await h.user("alice")
+    await h.grant(alice, "app.interact", resource_scope=BANK)
+    h.model.push(ask("app.interact", scope=BANK), ui("read_screen_element"))
+    pending = pending_of(await h.submit(alice))
+    assert pending["pending"]["risk_category"] == "consequential"
+    assert h.ui.calls == []
 
 
 async def test_a_tap_in_a_sensitive_app_needs_confirmation(make_harness):

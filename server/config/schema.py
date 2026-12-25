@@ -828,7 +828,8 @@ class RateLimitsConfig(StrictModel):
     # table itself (API and agent path alike). Breach → `429` (FAIL-010).
     scheduler_creations_per_hour: int = Field(default=20, gt=0)
     # `/auth/oidc/start` is public and stores one login-state row per call. This
-    # is the in-app ceiling on unexpired, unused rows at once (`429` above it),
+    # is the in-app ceiling on unexpired, unused rows at once (above it the
+    # oldest is dropped, and one address may start 20 per 10 minutes),
     # behind the per-address throttle at the edge (deploy/Caddyfile, or the
     # Cloudflare rule in docs/DEPLOYMENT.md §5.2). Expired rows are pruned.
     oidc_pending_login_states: int = Field(default=1000, gt=0)

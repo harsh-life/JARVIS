@@ -189,7 +189,8 @@ class MemoryFacade:
         ), audit)
         if not outcome.allowed:
             return None, "not_authorized"
-        verdict = self._gate.check(fact_type=fact_type, content=content)
+        verdict = self._gate.check(fact_type=fact_type, content=content,
+                                   automatic=actor is AuditActor.AGENT)
         if not verdict.accepted:
             assert verdict.reason is not None
             await self._audit(audit, principal, AuditAction.MEMORY_WRITE_BLOCKED,
@@ -490,7 +491,7 @@ class BoundFormation:
         self._audit = audit
 
     def plan(
-        self, *, principal: Principal, graph_id: uuid.UUID | None, user_request: str, final_answer: str
+        self, *, principal: Principal, graph_id: uuid.UUID | None, user_request: str, final_answer: str | None
     ) -> Sequence[ChatMessage] | None:
         config = self._facade.config
         if not (config.writes_enabled and config.auto_extract) or graph_id is None:

@@ -10,6 +10,11 @@ so a tool observation, a hydrated memory, or a vault chunk cannot become
 extraction input by accident: the runtime would have to pass it as the user's
 request.
 
+**The final answer is used only when the task saw nothing but the request.** Once
+a page, a file, a hydrated memory or a vault chunk has been in front of the model,
+its answer may repeat what that text said, so the runtime passes no answer and
+facts come from the user's own words alone.
+
 The model's reply is a *proposal*. It is parsed strictly, capped, and every item
 still goes through the deterministic write gate; a malformed reply yields no
 facts (fail-closed for writes).
@@ -49,13 +54,12 @@ class ExtractedCandidate:
     content: str
 
 
-def extraction_messages(*, user_request: str, final_answer: str, max_chars: int = 4000) -> list[ChatMessage]:
+def extraction_messages(*, user_request: str, final_answer: str | None, max_chars: int = 4000) -> list[ChatMessage]:
     request = user_request[:max_chars]
-    answer = final_answer[:max_chars]
-    return [
-        ChatMessage("system", _INSTRUCTIONS),
-        ChatMessage("user", f"USER REQUEST (data):\n{request}\n\nFINAL ANSWER (data):\n{answer}"),
-    ]
+    body = f"USER REQUEST (data):\n{request}"
+    if final_answer is not None:
+        body += f"\n\nFINAL ANSWER (data):\n{final_answer[:max_chars]}"
+    return [ChatMessage("system", _INSTRUCTIONS), ChatMessage("user", body)]
 
 
 def parse_extraction(text: str, *, max_facts: int) -> list[ExtractedCandidate]:

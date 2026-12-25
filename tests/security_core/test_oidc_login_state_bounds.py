@@ -9,7 +9,9 @@ stood in the way. These pin the two in-app halves:
   starts — while a recently expired one is kept, so its late callback is still
   audited as "expired", not "unknown";
 * once `security.rate_limits.oidc_pending_login_states` unexpired, unused
-  states exist, a start is `429 rate_limited` and stores and audits nothing.
+  states exist, a new start replaces the oldest, so filling the table never
+  keeps anyone from signing in;
+* one address may start only so many logins in a period (`429` above that).
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from sqlalchemy import func, select, update
 from server.auth.login import LOGIN_STATE_RETENTION, MAX_PENDING_LOGIN_STATES
 from server.config.schema import RateLimitsConfig
 from server.gateway.app import API_V1_PREFIX, create_app
+from server.gateway.routers.auth import LOGIN_STARTS_PER_ADDRESS
 from server.gateway.security import build_security_core
 from server.secrets.kek import resolve_kek
 from server.security.events import AuditAction
@@ -138,20 +141,14 @@ async def test_a_recently_expired_state_is_kept_and_still_fails_as_expired(api):
 # ── the pending ceiling ──────────────────────────────────────────────────────
 
 
-async def test_the_ceiling_refuses_with_429_and_stores_and_audits_nothing(capped, storage):
-    for _ in range(CEILING):
-        _state(await capped.get(START))
-    rows, audits = await _row_count(storage), await _start_audits(storage)
+async def test_at_the_ceiling_the_oldest_pending_login_makes_room(capped, storage):
+    states = [_state(await capped.get(START)) for _ in range(CEILING)]
+    newest = _state(await capped.get(START))
+    assert await _row_count(storage) == CEILING
 
-    over = await capped.get(START)
-
-    assert over.status_code == 429
-    body = over.json()["error"]
-    assert body["code"] == "rate_limited" and body["retryable"] is True
-    assert body["details"]["retry_after"] > 0
-    assert "pending" not in body["message"]  # no internal reason reaches the client
-    assert await _row_count(storage) == rows
-    assert await _start_audits(storage) == audits
+    # The newest login completes; the one it replaced is refused like any unknown state.
+    assert (await capped.get(CALLBACK, params={"code": "c", "state": newest})).status_code == 200
+    assert (await capped.get(CALLBACK, params={"code": "c", "state": states[0]})).status_code == 401
 
 
 async def test_used_and_expired_states_do_not_count_toward_the_ceiling(capped, storage):
@@ -163,9 +160,25 @@ async def test_used_and_expired_states_do_not_count_toward_the_ceiling(capped, s
     await _expire(storage, abandoned, ago=timedelta(minutes=1))
     assert await _row_count(storage) == 2  # both rows still exist; neither is pending
 
-    for _ in range(CEILING):
+    for _ in range(CEILING + 1):
         _state(await capped.get(START))
-    assert (await capped.get(START)).status_code == 429
+    assert await _row_count(storage) == 2 + CEILING
+
+
+async def test_one_address_may_start_only_so_many_logins(capped, storage):
+    app = capped._transport.app
+    transport = httpx.ASGITransport(app=app, client=("203.0.113.9", 5000))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as remote:
+        codes = [(await remote.get(START)).status_code for _ in range(LOGIN_STARTS_PER_ADDRESS)]
+        assert set(codes) == {200}
+        rows, audits = await _row_count(storage), await _start_audits(storage)
+        over = await remote.get(START)
+    assert over.status_code == 429
+    body = over.json()["error"]
+    assert body["code"] == "rate_limited" and body["retryable"] is True and body["details"]["retry_after"] > 0
+    assert await _row_count(storage) == rows and await _start_audits(storage) == audits
+    # Everyone else still signs in.
+    assert (await capped.get(START)).status_code == 200
 
 
 def test_the_ceiling_is_configurable_positive_and_defaults_to_the_flow_constant():

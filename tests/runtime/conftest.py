@@ -378,6 +378,8 @@ class Harness:
         assert r.status_code == 200, r.text
 
     async def grant(self, actor: Actor, capability: str, *, resource_scope: dict | None = None) -> str:
+        if capability == "system.restricted":
+            await self.step_up(actor)  # this grant needs a recent re-attestation
         r = await self.client.post(
             f"{API_V1_PREFIX}/capabilities",
             json={"capability": capability, "scope_type": "user", "scope_id": str(actor.user_id),

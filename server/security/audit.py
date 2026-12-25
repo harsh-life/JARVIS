@@ -1,7 +1,7 @@
 """The audit writer (01 §11.1, 02 §2 step 8, 04 §3, 12 §5).
 
 `AuditEvent` is append-only. That is enforced structurally here rather than by
-convention: this module exposes `record()` and nothing else — no update path,
+convention: this module only ever adds rows — no update path,
 no delete path, no "correct an earlier event" helper. PERM-006's "the agent
 cannot disable or write false audit entries" is then a property of the module
 surface, not of reviewer vigilance.
@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.secrets.audit_port import SecretAuditEvent
 from server.security.events import SECRET_ACTION_BY_NAME, AuditAction
+from server.security.unauthenticated import UnauthenticatedAuditBudget
 from server.storage.models import AuditEvent, PermissionDecision
 from shared.schemas.enums import (
     AuditActor,
@@ -47,9 +48,13 @@ class AuditLogger:
     per request; the gateway builds it in a dependency.
     """
 
-    def __init__(self, session: AsyncSession, *, request_id: uuid.UUID) -> None:
+    def __init__(self, session: AsyncSession, *, request_id: uuid.UUID,
+                 unauthenticated: UnauthenticatedAuditBudget | None = None,
+                 client_host: str | None = None) -> None:
         self._session = session
         self._request_id = request_id
+        self._unauthenticated = unauthenticated
+        self._client_host = client_host
 
     @property
     def request_id(self) -> uuid.UUID:
@@ -104,6 +109,21 @@ class AuditLogger:
         )
         if flush:
             await self._session.flush()
+
+    async def record_unauthenticated(self, *, action: AuditAction, resource: str,
+                                     result: AuditResult = AuditResult.BLOCKED) -> None:
+        """An event a caller with no proven identity caused. Written like any
+        other until the gateway's budget for it is used up; after that it is
+        counted, and one row with the count follows in a later window."""
+
+        if self._unauthenticated is not None:
+            write, left_out = self._unauthenticated.admit(action.value, self._client_host)
+            if left_out:
+                await self.record(actor=AuditActor.SYSTEM, action=action,
+                                  resource=f"audit:not_recorded:{left_out}", result=result)
+            if not write:
+                return
+        await self.record(actor=AuditActor.SYSTEM, action=action, resource=resource, result=result)
 
     async def record_permission_decision(
         self,

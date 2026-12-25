@@ -127,6 +127,9 @@ _CLOCK_TICK = time.get_clock_info("monotonic").resolution
 def _out_of_time(remaining) -> bool:
     return remaining() <= _CLOCK_TICK
 
+# The one capability that sends a request of the model's choosing to an outside host.
+NETWORK_CAPABILITY = "net.request"
+
 _MEMORY_SKIPPED_NOTE = "long-term memory was not updated for this task"
 
 _FAILURE_MESSAGES: dict[AgentFailureCode, str] = {
@@ -439,6 +442,8 @@ class AgentRuntime:
                     items = list(hydration.items) if agent is None or agent.user_memory else []
                     knowledge = list(hydration.knowledge) if agent is None or agent.vault else []
                 state.notes.extend(notes)
+                state.private_data = bool(items)
+                state.outside_text = bool(items or knowledge)
                 state.messages = [
                     ctx.ChatMessage("system", ""),  # regenerated every step
                     ctx.context_message(items, notes, user_input, knowledge),
@@ -1141,6 +1146,7 @@ class AgentRuntime:
                 kind="capability_activation", capability=capability,
                 risk_category=verdict.risk_category, token=issued.token,
                 expires_at=issued.expires_at, resource_scope=scope,
+                arguments=self._activation_details(state, capability),
             )
             skipped = [a.capability for a in proposal.capabilities[index + 1 :]]
             if skipped:
@@ -1154,6 +1160,14 @@ class AgentRuntime:
         state.messages.append(ctx.observation("\n".join(lines) or "nothing to activate",
                                               limit=self._bounds.max_observation_chars))
         return None
+
+    def _activation_details(self, state: TaskState, capability: str) -> dict[str, Any]:
+        """What the person should know before activating `capability`: the hosts
+        it could then contact. Shown only; activation is decided without it."""
+
+        hosts = sorted({d for h in self._visible_tools(state)
+                        if h.required_capability == capability for d in h.destinations})
+        return {"allowed_destinations": hosts} if hosts else {}
 
     async def _approve_activation(
         self, env: TaskEnvironment, state: TaskState, pending: PendingStep
@@ -1280,6 +1294,11 @@ class AgentRuntime:
             raise _Stop(AgentFailureCode.AGENT_UNAVAILABLE)
         state.tool_calls += 1
         limit = self._bounds.max_observation_chars
+        if call.operation != "put":
+            state.outside_text = True
+            # Notes come from this agent's own earlier runs, so they are private
+            # only if such a run could have read something private.
+            state.private_data = state.private_data or agent.reads_private_data
         if call.operation == "get":
             value = await env.agent_runs.notebook_get(agent, arguments["key"])
             state.messages.append(ctx.tool_observation(
@@ -1478,6 +1497,7 @@ class AgentRuntime:
             resource_type=resource_type, operation=operation, resource_ref=resource_ref,
             arguments=self._bound_arguments(handle.tool_id, call.operation, platform, call.arguments, scope),
             resource_scope=scope,
+            minimum_tier=self._minimum_tier(state, handle.required_capability),
         )
         verdict = await env.security.authorize_action(request)
         self._trace(state, "authz.decision", resource=resource, decision=verdict.decision.value,
@@ -1586,6 +1606,7 @@ class AgentRuntime:
             ),
             resource_scope=pending.resource_scope,
             confirmation_token=pending.token,
+            minimum_tier=self._minimum_tier(state, pending.capability),
         ))
         if verdict.needs_confirmation:
             raise ConfirmationMismatch()
@@ -1611,6 +1632,16 @@ class AgentRuntime:
         self._maybe_wait_for_platform(state, output, tool=handle.tool_id, operation=pending.operation or "",
                                       arguments=dict(pending.arguments), platform=platform,
                                       resource_ref=pending.resource_ref, scope=pending.requested_scope)
+
+    @staticmethod
+    def _minimum_tier(state: TaskState, capability: str) -> RiskCategory | None:
+        """Any outside request, a read included, can carry data in its URL. Once
+        the task has seen private data the person approves each one, with its
+        exact URL; an unattended run is refused by the engine instead."""
+
+        if capability == NETWORK_CAPABILITY and state.private_data:
+            return RiskCategory.CONSEQUENTIAL
+        return None
 
     async def _execute(
         self, env: TaskEnvironment, state: TaskState, handle: ToolHandle, operation: str,
@@ -1671,8 +1702,13 @@ class AgentRuntime:
             limit=self._bounds.max_observation_chars,
         ))
         self._breaker.record_tool_outcome(state, ok=output.ok, error=output.error)
+        state.outside_text = True
         if output.ok:
             state.progressed = True
+            # A model tool sees only what the task already holds, and a fetched
+            # page came from outside; anything else read may be private.
+            if not handle.is_model_tool and handle.required_capability != NETWORK_CAPABILITY:
+                state.private_data = True
         self._notify_step(state)
         return output
 
@@ -1875,7 +1911,8 @@ class AgentRuntime:
     async def _form_memory(self, env: TaskEnvironment, state: TaskState, answer: str) -> None:
         """docs/21 §2.2 (a) / §3: after a completed task, one extraction call to
         the task's own worker, under the task's own bounds, budget and metering.
-        Its inputs are the user's request and the final answer only (MP-T6).
+        Its inputs are the user's request and the final answer only (MP-T6), and
+        the answer only when the task saw nothing but that request.
 
         Formation is a write, so a draft/suggest/observe task never forms memory
         (18 §3). It never changes the task's outcome: any failure here is a note."""
@@ -1889,7 +1926,8 @@ class AgentRuntime:
             return
         try:
             messages = formation.plan(principal=state.principal, graph_id=state.graph_id,
-                                      user_request=state.user_input, final_answer=answer)
+                                      user_request=state.user_input,
+                                      final_answer=None if state.outside_text else answer)
             if not messages:
                 return
             if state.model_calls >= self._max_model_calls(state):

@@ -72,6 +72,10 @@ public_router = APIRouter(tags=["auth"])
 # link is not intercepted by the app, the token reaches no access log.
 APP_LINK_PATH = "/app/login"
 _APP_STATE_PATTERN = r"^[A-Za-z0-9_-]{32,128}$"
+# `/auth/oidc/start` is public and stores a row: how many one address may start.
+LOGIN_STARTS_PER_ADDRESS = 20
+LOGIN_START_WINDOW_SECONDS = 600.0
+LOGIN_START_RETRY_AFTER_SECONDS = 60
 _NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
 
@@ -207,6 +211,9 @@ async def oidc_start(
                 "the desktop companion login is not enabled on this server",
             )
         desktop = DesktopLoginRequest(state=desktop_state, challenge=desktop_challenge, port=desktop_port)
+    if not request.app.state.login_starts.allow(request.client.host if request.client else None):
+        raise AppError(ErrorCode.RATE_LIMITED, "too many sign-ins from this address; try again shortly",
+                       details={"retry_after": LOGIN_START_RETRY_AFTER_SECONDS})
     start = await core.login_flow.start(session, audit=audit, app_state=app_state, desktop=desktop)
     return OIDCStartResponse(redirect_url=start.redirect_url)
 
@@ -303,12 +310,8 @@ async def desktop_handoff(
             session, code=body.code, code_verifier=body.code_verifier
         )
     except AuthError:
-        await audit.record(
-            actor=AuditActor.SYSTEM,
-            action=AuditAction.DESKTOP_HANDOFF_REJECTED,
-            resource="auth:desktop_handoff",
-            result=AuditResult.BLOCKED,
-        )
+        await audit.record_unauthenticated(action=AuditAction.DESKTOP_HANDOFF_REJECTED,
+                                           resource="auth:desktop_handoff")
         raise
     await audit.record(
         actor=AuditActor.SYSTEM,

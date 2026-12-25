@@ -66,7 +66,20 @@ object GridRows {
         val classified = policy.isClassified(pkg)
         val nonSensitive = pkg in policy.nonSensitive
         return listOf(
-            GridCell(GridToggle.SCREEN_READ, "Read the screen", GridToggle.SCREEN_READ in on, true, null),
+            GridCell(
+                GridToggle.SCREEN_READ,
+                "Read the screen",
+                GridToggle.SCREEN_READ in on,
+                true,
+                when {
+                    pkg in policy.payment || pkg in policy.sensitive ->
+                        "Includes notifications. This app is marked sensitive: each read needs your approval."
+                    !classified ->
+                        "Includes notifications. Your server has not classified this app, so it will not ask " +
+                            "before each read. Leave this off for banking, messages or codes."
+                    else -> "Includes notifications."
+                },
+            ),
             GridCell(
                 GridToggle.UI_INTERACTION,
                 "Tap and type",

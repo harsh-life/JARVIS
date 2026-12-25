@@ -309,3 +309,6 @@ class ToolHandle:
     # docs/22 §1: the runtime passes the task's own user input to this tool as
     # `ToolInvocation.task_input`. Declared at registration, never by a proposal.
     binds_task_input: bool = False
+    # For a tool that reaches the network: where the operator lets it go, shown
+    # to the person who is asked to activate its capability.
+    destinations: tuple[str, ...] = ()

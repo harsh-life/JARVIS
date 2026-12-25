@@ -54,7 +54,7 @@ from server.models.provider import ModelUnavailable
 from server.secrets.crypto import hash_token
 from server.security.events import AuditAction
 from server.security.superuser import SUPERUSER_TOKEN_ENV
-from server.storage.models import AccessToken, AuditEvent
+from server.storage.models import AccessToken, AuditEvent, Device
 from shared.schemas.enums import AuditActor, AuditResult
 from tests.runtime.conftest import (  # noqa: F401
     ScriptedModel,
@@ -311,6 +311,8 @@ async def test_a_record_does_not_skip_activation_confirmation_or_step_up(bg):
     async with h.storage.session() as s:
         await s.execute(update(AccessToken).where(AccessToken.token_hash == hash_token(alice.token))
                         .values(issued_at=datetime.now(timezone.utc) - timedelta(minutes=30)))
+        await s.execute(update(Device).where(Device.device_id == alice.device_id)
+                        .values(reattested_at=datetime.now(timezone.utc) - timedelta(minutes=30)))
         await s.commit()
     stale = await h.confirm(alice, task_id, paused["confirmation_token"], step_up=False)
     assert stale.status_code == 401 and stale.json()["error"]["details"].get("step_up_required") is True
@@ -624,7 +626,10 @@ async def test_file_and_network_boundaries_hold_while_a_record_is_live(bg):
         call("net.request", "get", args={"url": "http://169.254.169.254/latest/meta-data/"}),
         final("done"),
     )
-    assert (await h.confirm(alice, paused["task_id"], paused["confirmation_token"])).status_code == 200
+    # The command's output may be private, so the request that follows asks first.
+    request = pending_of(await h.confirm(alice, paused["task_id"], paused["confirmation_token"]))
+    assert request["pending"]["capability"] == "net.request"
+    assert (await h.confirm(alice, request["task_id"], request["confirmation_token"])).status_code == 200
 
     assert await tool_outcomes(h) == [
         "ok tool:system.shell.run_shell_command",

@@ -94,7 +94,7 @@ async def test_hydration_is_relevance_bounded_not_a_history_dump(make_harness):
     await h.submit(alice, "who manages the garage door")
 
     context = _context_of(h.model).split("USER REQUEST:")[0]
-    assert context.count("\n- ") <= 2
+    assert 0 < context.count("\n| - ") <= 2
     assert "garage door" in context
     assert h.memory.queries[-1]["limit"] == 2
 

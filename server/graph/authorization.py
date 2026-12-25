@@ -47,6 +47,7 @@ from server.graph.ports import (
 )
 from server.security.audit import AuditLogger
 from server.security.events import AuditAction
+from shared.schemas.agent_factory import risk_severity
 from shared.schemas.authorization import (
     ActionBinding,
     CapabilityCheckContext,
@@ -100,6 +101,10 @@ class AccessRequest:
     # The narrowing the operation claims to stay inside, checked against the
     # grant's `resource_scope` (07 §2).
     resource_scope: Mapping[str, str] | None = None
+    # The least restrictive tier this request may be decided at, for a caller
+    # that knows something about the operation the tables cannot (the runtime:
+    # this task has read private data). It can only raise the tier.
+    minimum_tier: RiskCategory | None = None
 
 
 @dataclass(frozen=True)
@@ -366,6 +371,8 @@ class AuthorizationEngine:
             capability_operation=request.capability_operation,
             resource_scope=request.resource_scope,
         )
+        if request.minimum_tier is not None:
+            tier = max(tier, request.minimum_tier, key=risk_severity)
 
         if is_delegated(principal) and (
             tier not in _UNATTENDED_TIERS or self._risk.requires_confirmation(tier)

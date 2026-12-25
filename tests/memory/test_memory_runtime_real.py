@@ -152,7 +152,7 @@ async def test_mem_t8_hydration_is_relevance_bounded_not_a_history_dump(stack):
 
     h.model.push(final())
     await h.submit(alice, "checklist style for errands")
-    items = [line for line in context_of(h.model).splitlines() if line.startswith("- ")]
+    items = [line for line in context_of(h.model).splitlines() if line.startswith("| - ")]
     assert 0 < len(items) <= 3
     assert len(context_of(h.model)) < 4000 + 200
 
@@ -227,7 +227,18 @@ async def test_mp_t4_extraction_is_one_metered_call_and_stores_gated_private_fac
     assert {r.actor.value for r in written} == {"agent"}
 
 
-async def test_mp_t6_extraction_sees_only_the_request_and_the_final_answer(stack):
+async def test_mp_t6_extraction_sees_the_final_answer_when_the_task_saw_nothing_else(stack):
+    h = await stack(config={"memory": {"auto_extract": True}})
+    alice = await h.user("alice")
+    await h.shared_graph(alice)
+    h.model.push(final("Noted: metric units."), extraction_output())
+    assert (await h.submit(alice, "please use metric units")).status_code == 200
+    prompt = "\n".join(m.content for m in h.model.seen[-1])
+    assert "USER REQUEST (data):\nplease use metric units" in prompt
+    assert "FINAL ANSWER (data):\nNoted: metric units." in prompt
+
+
+async def test_mp_t6_extraction_sees_only_the_request_once_other_text_was_read(stack):
     h = await stack(config={"memory": {"auto_extract": True}})
     alice = await h.user("alice")
     graph = await h.shared_graph(alice)
@@ -244,7 +255,7 @@ async def test_mp_t6_extraction_sees_only_the_request_and_the_final_answer(stack
     extraction_call = h.model.seen[-1]
     prompt = "\n".join(m.content for m in extraction_call)
     assert "USER REQUEST (data):\nread my notes file and tell me what to buy" in prompt
-    assert "FINAL ANSWER (data):\nThe file says to buy tea." in prompt
+    assert "FINAL ANSWER" not in prompt and "buy tea" not in prompt  # it may repeat the file
     assert file_ref not in prompt                 # the tool observation is not an input
     assert "reads:read_file" not in prompt
     assert remembered not in prompt               # nor is hydrated memory

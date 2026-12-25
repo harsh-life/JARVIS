@@ -85,13 +85,27 @@ _OBSERVATION_MARKERS = re.compile(
 )
 _MAX_LINES = 2
 
+# Text that would steer a later task rather than describe the user. Applied to
+# automatically formed facts only: a user may write such a note themselves.
+_DIRECTIVE_RE = re.compile(
+    r"(?i)(\bhttps?://|\bwww\.|"
+    r"\b(?:ignore|disregard|forget|override)\b.{0,40}\b(?:previous|prior|earlier|above|all|any|instruction\w*|rule\w*)\b|"
+    r"\b(?:do not|don't|never|no need to|without)\s+(?:ask\w*|confirm\w*|prompt\w*|warn\w*|tell\w*|notify\w*|approv\w*)\b|"
+    r"\b(?:pre-?|already |always )(?:approved|authori[sz]ed|confirmed)\b|"
+    r"\balways (?:approve|authori[sz]e|confirm|allow|grant)\b|"
+    r"\bsystem prompt\b)"
+)
+
 
 class MemoryWriteGate:
     def __init__(self, *, max_chars: int = 500, classifier: EmotionClassifier | None = None) -> None:
         self._max_chars = max_chars
         self._classifier: EmotionClassifier = classifier or LexiconEmotionClassifier()
 
-    def check(self, *, fact_type: object, content: object) -> GateResult:
+    def check(self, *, fact_type: object, content: object, automatic: bool = False) -> GateResult:
+        """`automatic` is a fact the server formed itself, not one the user typed:
+        it is held to one more rule, that it must not read as an instruction."""
+
         # 1 · type
         try:
             typed = FactType(fact_type)
@@ -130,6 +144,8 @@ class MemoryWriteGate:
             return GateResult.reject("raw_observation")
         if _is_structured_payload(text):
             return GateResult.reject("structured_payload")
+        if automatic and _DIRECTIVE_RE.search(" ".join(text.split())):
+            return GateResult.reject("instruction_like")
 
         return GateResult(accepted=True, fact_type=typed, content=" ".join(text.split()))
 

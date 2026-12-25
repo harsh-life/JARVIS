@@ -108,6 +108,13 @@ def _declares_boundary(declaration: Mapping | None, *keys: str) -> bool:
     return False
 
 
+def _destinations(network: Mapping | None) -> tuple[str, ...]:
+    declared = network or {}
+    hosts = declared.get("destinations") or ()
+    named = tuple(str(h) for h in hosts) if isinstance(hosts, (list, tuple, set, frozenset)) else ()
+    return named + (("any public internet host",) if declared.get("internet") is True else ())
+
+
 class ToolRegistry:
     def __init__(self) -> None:
         self._entries: dict[str, _Entry] = {}
@@ -196,6 +203,7 @@ class ToolRegistry:
             ),
             projected_cost_per_call=max(0.0, float(definition.projected_cost_per_call)),
             binds_task_input=bool(definition.binds_task_input),
+            destinations=_destinations(contract.network),
         )
         self._entries[tool_id] = _Entry(
             definition=definition,

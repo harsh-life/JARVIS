@@ -502,7 +502,8 @@ async def test_the_audit_module_exposes_no_update_or_delete_path():
     from server.security.audit import AuditLogger
 
     public = {name for name in dir(AuditLogger) if not name.startswith("_")}
-    assert public == {"record", "record_permission_decision", "record_secret_event", "request_id"}
+    assert public == {"record", "record_unauthenticated", "record_permission_decision", "record_secret_event",
+                      "request_id"}
 
 
 # ── HTTP surface ──────────────────────────────────────────────────────────

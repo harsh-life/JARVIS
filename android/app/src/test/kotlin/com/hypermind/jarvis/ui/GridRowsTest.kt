@@ -39,6 +39,16 @@ class GridRowsTest {
     }
 
     @Test
+    fun `reading the screen says what it includes and warns about apps nobody classified`() {
+        val rows = GridRows.of(apps, GridState(), policy)
+
+        fun note(pkg: String) = cell(row(rows, pkg), GridToggle.SCREEN_READ).note!!
+        assertTrue(note("com.chat").contains("not classified this app"))
+        assertTrue(note("com.wallet.pay").contains("each read needs your approval"))
+        assertEquals("Includes notifications.", note("com.example.notes"))
+    }
+
+    @Test
     fun `a stored toggle the classification no longer allows is shown off`() {
         val grid = GridState(packages = mapOf("com.chat" to setOf(GridToggle.UI_INTERACTION, GridToggle.SCREEN_READ)))
         val chat = row(GridRows.of(apps, grid, policy), "com.chat")

@@ -100,6 +100,12 @@ class TaskState:
     # The user's own request, verbatim — one of the two inputs memory extraction
     # may use (docs/21 §3). Never the hydrated context or any observation.
     user_input: str = ""
+    # Set once, never cleared. `private_data`: something private to the user (a
+    # memory, a file, a screen) has been in front of the model, so an outside
+    # request could carry it out. `outside_text`: anything besides the user's
+    # own request has, so the answer may repeat words the user never said.
+    private_data: bool = False
+    outside_text: bool = False
     messages: list[ChatMessage] = field(default_factory=list)
     activations: list[Activation] = field(default_factory=list)
     iterations: int = 0
