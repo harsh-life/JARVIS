@@ -82,20 +82,34 @@ Mem0 scopes memories by an entity id (e.g. `user_id`). JARVIS needs owner-privat
 
 This makes cross-user isolation structural (different scopes) *and* logical (the predicate), matching `11` §8.
 
-### 2.4 Memory only when it is needed
+### 2.4 Topics, and memory only when it is needed
 
-A vector store always returns its nearest facts, related or not. A task is given only facts scoring at least `memory.mem0.min_relevance` (default 0.56 on Mem0's 0–1 scale), at most `memory_top_k` of them. Most tasks then hold no private data, so their web reads need no approval (HARD-AI-1). The owner's own search (`GET /memory?query=`) is never cut off.
+Two labels sit on every record, with different jobs:
 
-Measured on 2026-12-25 with `bge-small-en-v1.5`, 20 facts and 43 hand-written requests (before the `memory_top_k` limit):
+| Label | Values | Set by | Used for |
+|---|---|---|---|
+| `fact_type` (`01` §5.1, unchanged) | preference, past_request, stated_goal | extraction or the user, checked by the write gate | what may be stored at all (EMO-002) |
+| `topic` | answer_style, food, fitness, work, study, tech, travel, money, home, leisure, schedule | the server, from the fact's own words, with the local embedder | finding and ranking facts; shown by `GET /memory` |
 
-| `min_relevance` | Needed facts kept | Unrelated tasks given no memory |
-|---|---|---|
-| 0 (no cut-off) | 22 of 22 | 0 of 22 |
-| 0.50 | 22 of 22 | 5 of 22 |
-| **0.56** | 17 of 22 | 16 of 22 |
-| 0.60 | 7 of 22 | 21 of 22 |
+Topics are Chroma metadata on the same Mem0 record, in the same collection and under the same owner or graph scope, on mirrors too. They widen what one search considers and change its order, never whose facts it sees. There is no topic for feelings, health or relationships, and a topic is a label, not a guard. A correction files the fact again, and a changed topic list (`TOPICS_VERSION`) refiles everything at the next start.
 
-The five facts missed at 0.56 were only indirectly related ("suggest a dinner recipe" does not reach "is vegetarian"). The sample is small; lower the value if JARVIS forgets too much. Another embedder needs its own value.
+A search reads, per scope, the 60 nearest facts and the 60 nearest within the three topics closest to the request. A fact's score combines its own similarity and its topic's, each relative to what is ordinary for that request (`server/memory/topics.py`); 0.5 means no closer than ordinary.
+
+A vector store always returns its nearest facts, related or not. A task is given only facts scoring at least `memory.mem0.min_relevance` (default 0.59), at most `memory_top_k` of them. Most unrelated tasks then hold no private data, so their web reads need no approval (HARD-AI-1). The owner's own search (`GET /memory?query=`) is never cut off.
+
+Measured on 2026-12-25 on the real store with `bge-small-en-v1.5`: 73 facts and 133 hand-written requests in three separate sets, at most five facts per task.
+
+| | Needed facts given | Unrelated tasks given no memory | Unneeded facts given with needed ones |
+|---|---|---|---|
+| Similarity alone, no topics (cut-off 0.56 on Mem0's own score) | 40 of 84 | 53 of 72 | 20 |
+| Topics, 0.57 | 71 of 84 | 45 of 72 | 113 |
+| Topics, 0.58 | 67 of 84 | 55 of 72 | 84 |
+| **Topics, 0.59** | 63 of 84 | 58 of 72 | 59 |
+| Topics, 0.60 | 57 of 84 | 64 of 72 | 42 |
+
+On the one set not used while writing the topic descriptions, the result at 0.59 is 14 of 23 and 19 of 20 (before: 9 of 23 and 17 of 20). With 672 facts in one scope the search returned the same top five as scoring every fact, for all 49 requests tried.
+
+The price is more loosely related facts reaching a task that needed one. The samples are small and hand-written. Raise the value to be asked less often, lower it if JARVIS forgets too much; another embedder needs its own value.
 
 Automatic merging of similar facts was measured and rejected. "is vegetarian" and "is not vegetarian" score 0.93 cosine similarity, and "after 10 am" and "after 3 pm" 0.94, as high as real rewordings (0.93–0.99). Only exact duplicates are merged (§4).
 
@@ -146,7 +160,7 @@ memory:
     collection: hypermind_memories    # exists
     path: ./data/mem0_storage         # exists
     embedder: bge-small-en-v1.5       # exists
-    min_relevance: 0.56               # §2.4
+    min_relevance: 0.59               # §2.4
     mode: jarvis_extraction           # [PROPOSED] a | b per §2.2 (metering_proxy)
     extraction_model: null            # [PROPOSED] entry shaped like agent.primary; null = task's primary
   writes_enabled_default: true

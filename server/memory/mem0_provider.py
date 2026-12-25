@@ -31,7 +31,9 @@ Every fact is one Mem0 record under scope `owner:{owner_user_id}` — its Mem0 i
 without inference); un-sharing deletes it. Search runs in the caller's own
 scope plus one search per readable graph scope, with the visibility predicate
 in each `where` clause, and every mirror hit is re-validated against its
-canonical record before it is returned. Merging or deduplicating happens only
+canonical record before it is returned. Each record also carries a `topic`
+(`server/memory/topics.py`), which widens what a search considers and how it is
+ranked, never whose facts it sees. Merging or deduplicating happens only
 within one owner scope; text from two owners is never combined (MP-T3).
 """
 
@@ -52,8 +54,9 @@ from typing import Any, Callable, Sequence
 
 from server.config.schema import Mem0SectionConfig
 from server.memory.provider import MemoryCandidate, MemoryProviderUnavailable
+from server.memory.topics import TOPICS_VERSION, TopicIndex
 from server.models.embedding import EmbedderUnavailable, LocalEmbedder
-from shared.schemas.enums import FactType, Visibility
+from shared.schemas.enums import FactType, MemoryTopic, Visibility
 from shared.schemas.memory import Mem0Fact
 
 logger = logging.getLogger("hypermind.memory.mem0")
@@ -63,6 +66,11 @@ MEM0_PINNED_VERSION = "2.2.1"
 KIND_FACT = "fact"
 KIND_MIRROR = "mirror"
 _MAX_SCAN = 100_000
+# Candidates read per scope before ranking: the nearest facts, and the nearest
+# facts filed under the topics closest to the request.
+_POOL = 60
+_NEAR_TOPICS = 3
+_FILING_BATCH = 256
 
 # Chroma keeps every write — text included — in its write-ahead log
 # (`embeddings_queue`) until the vector segment next persists, which by default
@@ -180,13 +188,18 @@ def _build_memory(mods: dict[str, Any], *, client: Any, collection: str, embedde
     Memory = mods["Memory"]
 
     class _JarvisEmbedding(EmbeddingBase):
+        _last: tuple[str, list[float]] = ("", [])
+
         def __init__(self) -> None:
             super().__init__(None)
             self.config.embedding_dims = embedder.dimensions
             self.config.model = embedder.model_name
 
         def embed(self, text, memory_action=None):  # noqa: ANN001 — Mem0's signature
-            return embedder.embed(text)
+            # One search asks for the same request's vector several times.
+            if not self._last[1] or self._last[0] != text:
+                self._last = (text, embedder.embed(text))
+            return list(self._last[1])
 
         def embed_batch(self, texts, memory_action="add"):  # noqa: ANN001
             return embedder.embed_many(list(texts))
@@ -234,6 +247,21 @@ def _payload_of(item: Any) -> tuple[str | None, str | None, dict]:
     return getattr(item, "id", None), payload.get("data"), payload
 
 
+def _topic_from(meta: dict) -> MemoryTopic | None:
+    try:
+        return MemoryTopic(meta["topic"])
+    except (KeyError, ValueError):
+        return None
+
+
+def _similarity(score: Any) -> float:
+    """The cosine similarity behind Mem0's score. Chroma returns the squared L2
+    distance d = 2 - 2cos of two unit vectors, and Mem0 2.2.1 reports 1 / (1 + d)."""
+
+    value = float(score or 0.0)
+    return 1.0 - (1.0 / value - 1.0) / 2.0 if value > 0 else -1.0
+
+
 def _fact_from(record_id: str, text: str | None, meta: dict) -> Mem0Fact | None:
     """Fail-closed projection: anything malformed is treated as absent."""
 
@@ -253,6 +281,7 @@ def _fact_from(record_id: str, text: str | None, meta: dict) -> Mem0Fact | None:
                 uuid.UUID(meta["source_session_id"]) if meta.get("source_session_id") else None
             ),
             embedding_ref=str(record_id),
+            topic=_topic_from(meta),
         )
     except (KeyError, ValueError, TypeError):
         return None
@@ -267,8 +296,11 @@ class Mem0MemoryProvider:
     respect to one another inside this process.
     """
 
-    def __init__(self, *, memory: Any, client: Any, collection: str, path: Path) -> None:
+    def __init__(
+        self, *, memory: Any, client: Any, collection: str, path: Path, topics: TopicIndex
+    ) -> None:
         self._mem = memory
+        self._topics = topics
         self._client = client
         self.collection = collection
         self.path = path
@@ -323,6 +355,45 @@ class Mem0MemoryProvider:
     def _mirrors(self, fact_id: str) -> list[Any]:
         return self._rows({"jarvis_kind": KIND_MIRROR, "mirror_of": fact_id})
 
+    def _topic_metadata(self, content: str) -> dict:
+        return {"topic": self._topics.file([content])[0].value, "topic_version": TOPICS_VERSION}
+
+    def file_unfiled(self) -> int:
+        """Give every record its topic: facts stored before topics existed, or
+        under an older list of them. Runs at startup; nothing but the two topic
+        fields changes."""
+
+        collection = self._mem.vector_store.collection
+        rows = collection.get(
+            where={"$and": [{"jarvis_kind": {"$in": [KIND_FACT, KIND_MIRROR]}},
+                            {"topic_version": {"$ne": TOPICS_VERSION}}]},
+            include=["metadatas"],
+        )
+        ids, texts = rows["ids"], [str(meta.get("data") or "") for meta in rows["metadatas"]]
+        for start in range(0, len(ids), _FILING_BATCH):
+            batch = slice(start, start + _FILING_BATCH)
+            collection.update(
+                ids=ids[batch],
+                metadatas=[{"topic": topic.value, "topic_version": TOPICS_VERSION}
+                           for topic in self._topics.file(texts[batch])],
+            )
+        return len(ids)
+
+    def _nearest(
+        self, query: str, *, near: list[MemoryTopic], filters: dict, limit: int
+    ) -> dict[str, Any]:
+        """Candidates in one scope, by record id. Both searches carry the scope's
+        full visibility filter."""
+
+        pool = max(_POOL, limit)
+        found: dict[str, Any] = {}
+        for narrowed in (filters, {**filters, "topic": {"in": [topic.value for topic in near]}}):
+            results = self._mem.search(query, top_k=pool, threshold=0.0, filters=narrowed).get("results") or []
+            found.update((str(item.get("id")), item) for item in results)
+            if len(results) < pool:
+                break  # the whole scope was read
+        return found
+
     def _mirror_metadata(self, fact: Mem0Fact) -> dict:
         return {
             "jarvis_kind": KIND_MIRROR,
@@ -334,6 +405,7 @@ class Mem0MemoryProvider:
             "fact_type": fact.fact_type.value,
             "timestamp": fact.timestamp.isoformat(),
             "content_hash": content_hash(fact.fact_type, fact.content),
+            **self._topic_metadata(fact.content),
         }
 
     def _erase_residue(self) -> None:
@@ -404,7 +476,8 @@ class Mem0MemoryProvider:
             )
             if existing:
                 return uuid.UUID(str(existing[0].id))
-            result = self._mem.add(fact.content, user_id=scope, metadata=metadata, infer=False)
+            result = self._mem.add(fact.content, user_id=scope, infer=False,
+                                   metadata={**metadata, **self._topic_metadata(fact.content)})
             records = result.get("results") or []
             if len(records) != 1:
                 raise RuntimeError("unexpected add result")
@@ -427,42 +500,43 @@ class Mem0MemoryProvider:
             return []
 
         def op() -> list[MemoryCandidate]:
-            hits: dict[str, MemoryCandidate] = {}
-            own = self._mem.search(
-                query,
-                top_k=limit,
-                threshold=0.0,
-                filters={"user_id": owner_scope(owner_user_id), "jarvis_kind": KIND_FACT,
-                         "owner_user_id": str(owner_user_id)},
-            )
-            for item in own.get("results") or []:
-                record_id, text, meta = _payload_of(item)
-                fact = _fact_from(record_id, text, meta)
-                if fact is None or fact.owner_user_id != owner_user_id:
-                    continue
-                hits[str(fact.fact_id)] = _candidate(fact, float(item.get("score") or 0.0))
+            request = self._topics.request(self._mem.embedding_model.embed(query))
+            near = request.nearest(_NEAR_TOPICS)
+            ranked: list[tuple[float, uuid.UUID | None, Any]] = []
 
-            for graph_id in sorted(readable_graph_ids, key=str):
-                shared = self._mem.search(
-                    query,
-                    top_k=limit,
-                    threshold=0.0,
-                    filters={"user_id": graph_scope(graph_id), "jarvis_kind": KIND_MIRROR,
-                             "visibility": Visibility.GRAPH.value, "graph_id": str(graph_id)},
-                )
-                for item in shared.get("results") or []:
+            def rank(graph_id: uuid.UUID | None, filters: dict) -> None:
+                for item in self._nearest(query, near=near, filters=filters,
+                                          limit=limit).values():
                     _, _, meta = _payload_of(item)
+                    ranked.append((request.relevance(_similarity(item.get("score")), _topic_from(meta)),
+                                   graph_id, item))
+
+            rank(None, {"user_id": owner_scope(owner_user_id), "jarvis_kind": KIND_FACT,
+                        "owner_user_id": str(owner_user_id)})
+            for graph_id in sorted(readable_graph_ids, key=str):
+                rank(graph_id, {"user_id": graph_scope(graph_id), "jarvis_kind": KIND_MIRROR,
+                                "visibility": Visibility.GRAPH.value, "graph_id": str(graph_id)})
+            ranked.sort(key=lambda entry: entry[0], reverse=True)
+
+            hits: dict[str, MemoryCandidate] = {}
+            for score, graph_id, item in ranked:
+                if len(hits) >= limit:
+                    break
+                record_id, text, meta = _payload_of(item)
+                if graph_id is None:
+                    fact = _fact_from(record_id, text, meta)
+                    if fact is None or fact.owner_user_id != owner_user_id:
+                        continue
+                else:
+                    # The canonical record decides; a stale mirror is never trusted.
                     canonical_id = meta.get("mirror_of")
                     if not canonical_id or canonical_id in hits:
                         continue
-                    # The canonical record decides; a stale mirror is never trusted.
                     fact = self._canonical(canonical_id)
                     if fact is None or fact.visibility is not Visibility.GRAPH or fact.graph_id != graph_id:
                         continue
-                    hits[canonical_id] = _candidate(fact, float(item.get("score") or 0.0))
-
-            ranked = sorted(hits.values(), key=lambda c: c.score, reverse=True)
-            return ranked[:limit]
+                hits.setdefault(str(fact.fact_id), _candidate(fact, score))
+            return list(hits.values())
 
         return await self._run("search", op)
 
@@ -505,11 +579,12 @@ class Mem0MemoryProvider:
             if fact is None:
                 raise MemoryProviderUnavailable("update")
             digest = content_hash(fact.fact_type, content)
-            self._mem.update(str(fact_id), text=content, metadata={"content_hash": digest})
+            changed = {"content_hash": digest, **self._topic_metadata(content)}
+            self._mem.update(str(fact_id), text=content, metadata=changed)
             # The owner's own mirrors carry the owner's own corrected text — the
             # only text a mirror ever holds (MP-T3).
             for mirror in self._mirrors(str(fact_id)):
-                self._mem.update(str(mirror.id), text=content, metadata={"content_hash": digest})
+                self._mem.update(str(mirror.id), text=content, metadata=changed)
             self._erase_residue()
 
         await self._run("update", op)
@@ -619,7 +694,12 @@ def build_mem0_provider(section: Mem0SectionConfig) -> Mem0MemoryProvider:
     if any(hnsw.get(key) != value for key, value in _HNSW_FLUSH.items()):
         collection.modify(configuration={"hnsw": dict(_HNSW_FLUSH)})
     memory = _build_memory(mods, client=client, collection=section.collection, embedder=embedder)
-    return Mem0MemoryProvider(memory=memory, client=client, collection=section.collection, path=root)
+    provider = Mem0MemoryProvider(memory=memory, client=client, collection=section.collection, path=root,
+                                  topics=TopicIndex(embedder.embed_many))
+    filed = provider.file_unfiled()
+    if filed:
+        logger.info("filed %d stored memory record(s) under a topic", filed)
+    return provider
 
 
 __all__ = [

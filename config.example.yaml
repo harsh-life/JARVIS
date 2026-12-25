@@ -77,7 +77,7 @@ memory:
     path: "./data/mem0_storage"    # owner-only (0700); plaintext at rest — see docs/RUNNING_MEMORY.md §5
     embedder: "bge-small-en-v1.5"
     embedder_cache: "./data/models"
-    min_relevance: 0.56            # a task gets only facts at least this close to it; 0 = always the nearest
+    min_relevance: 0.59            # a task gets only facts at least this close to it; 0 = always the nearest
     mode: "jarvis_extraction"      # the only mode
 
 # Knowledge Vault (11 §7, docs/21 §5): curated markdown in a Git repository,

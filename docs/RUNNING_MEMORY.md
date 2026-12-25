@@ -86,9 +86,13 @@ A fact the caller cannot see answers `404`, indistinguishable from none (04 §7)
 ### What a task is given
 
 A task gets at most `agent.bounds.memory_top_k` facts, each scoring at least
-`memory.mem0.min_relevance` (0.56) against the request; often none. If JARVIS
-misses facts it should use, lower the value (0.50 keeps more, with more unrelated
-ones); `0` always gives the nearest facts. Measurements: docs/21 §2.4.
+`memory.mem0.min_relevance` (0.59) against the request; often none. The score
+combines how close the fact is and how close its topic is (docs/21 §2.4). If
+JARVIS misses facts it should use, lower the value slightly (0.57 keeps more, with
+more unrelated ones); `0` always gives the nearest facts.
+
+Each fact's topic is in the `topic` field of `GET /api/v1/memory`. The server
+chooses it. Facts stored before topics existed are filed at the next start.
 
 ## 4. Automatic memory formation (`auto_extract`)
 

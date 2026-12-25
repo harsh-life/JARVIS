@@ -259,7 +259,7 @@ class Mem0SectionConfig(StrictModel):
     # (Mem0's own 0-1 similarity score), so most tasks get none. 0 turns the
     # cut-off off. Measured for bge-small-en-v1.5 (docs/21 §2.4); another
     # embedder needs its own value. Never applies to the owner's own search.
-    min_relevance: float = Field(default=0.56, ge=0.0, le=1.0)
+    min_relevance: float = Field(default=0.59, ge=0.0, le=1.0)
     # docs/21 §2.2: option (a) is the only mechanism implemented. Mem0 stores and
     # retrieves; every model call memory needs is made by JARVIS, metered.
     mode: str = Field(default="jarvis_extraction", pattern="^jarvis_extraction$")
