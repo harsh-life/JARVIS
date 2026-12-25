@@ -65,6 +65,8 @@ data class PendingAction(
     val arguments: JsonObject = JsonObject(emptyMap()),
     @SerialName("resource_scope") val resourceScope: Map<String, String>? = null,
     @SerialName("requires_step_up") val requiresStepUp: Boolean = false,
+    /** The site "ask once" would cover for this task; `null` when the server does not offer it. */
+    @SerialName("remember_site") val rememberSite: String? = null,
     // Absent from a replayed response (only its hash is stored server-side);
     // then fetched from GET /agent/tasks/{id}.
     @SerialName("confirmation_token") val confirmationToken: String? = null,
@@ -182,6 +184,35 @@ object ConfirmationText {
         val needsStepUp: Boolean,
     )
 
+    /** The answers to a web read the server lets the user approve once for its site. */
+    data class SiteChoice(
+        val question: String,
+        /** Every argument of the request, exactly as it would be sent. */
+        val details: List<String>,
+        val explanation: String,
+        val everyTime: String = "Allow, and ask every time",
+        val once: String = "Allow, and ask once for this site",
+        val decline: String = "Don't allow",
+    )
+
+    fun siteChoice(pending: PendingAction): SiteChoice? =
+        pending.rememberSite?.takeUnless { of(pending).needsStepUp }?.let { site ->
+            SiteChoice(
+                question = "May I read this page?",
+                details = pending.arguments.map { (key, value) -> argument(key, value) },
+                explanation =
+                    "\"Ask once\" lets JARVIS read any page of $site until this task ends. " +
+                        "Sending something to it still asks.",
+            )
+        }
+
+    /** A read the server raised to an approval: the app is marked sensitive or payment. */
+    fun isProtectedRead(pending: PendingAction): Boolean =
+        pending.operation in APP_READS &&
+            pending.riskCategory in setOf(RiskCategory.CONSEQUENTIAL, RiskCategory.HIGH_IRREVERSIBLE)
+
+    private val APP_READS = setOf("read_screen", "read_screen_element", "read_notification")
+
     fun of(pending: PendingAction): Screen {
         val lines = mutableListOf<String>()
         lines += "Action: ${pending.capability}.${pending.operation ?: pending.kind}"
@@ -194,12 +225,17 @@ object ConfirmationText {
         if (pending.arguments.isEmpty()) {
             lines += "With no arguments"
         } else {
-            pending.arguments.forEach { (key, value) -> lines += "$key: ${literal(value)}" }
+            pending.arguments.forEach { (key, value) -> lines += argument(key, value) }
         }
         val warning =
-            when (pending.riskCategory) {
-                RiskCategory.HIGH_IRREVERSIBLE -> "This cannot be undone. You will be asked to verify it is you."
-                RiskCategory.CONSEQUENTIAL -> "This acts on your behalf."
+            when {
+                isProtectedRead(pending) ->
+                    "This reads private information from this app, once. Allow it only if your request needs it."
+                pending.riskCategory == RiskCategory.HIGH_IRREVERSIBLE ->
+                    "This cannot be undone. You will be asked to verify it is you."
+                pending.rememberSite != null ->
+                    "The address itself can carry information to the site. Check it first."
+                pending.riskCategory == RiskCategory.CONSEQUENTIAL -> "This acts on your behalf."
                 else -> null
             }
         return Screen(
@@ -211,5 +247,8 @@ object ConfirmationText {
     }
 
     /** Exact values, quoted — what will be sent is what is shown. */
-    private fun literal(value: JsonElement): String = value.toString()
+    private fun argument(
+        key: String,
+        value: JsonElement,
+    ): String = "$key: $value"
 }

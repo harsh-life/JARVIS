@@ -52,6 +52,7 @@ import com.hypermind.jarvis.auth.BiometricPresence
 import com.hypermind.jarvis.channel.ChannelService
 import com.hypermind.jarvis.channel.ChannelState
 import com.hypermind.jarvis.contract.AgentList
+import com.hypermind.jarvis.contract.ConfirmationText
 import com.hypermind.jarvis.contract.MappingState
 import com.hypermind.jarvis.contract.VoiceConfigView
 import com.hypermind.jarvis.contract.VoicePlacement
@@ -77,9 +78,11 @@ import com.hypermind.jarvis.ui.PanelContent
 import com.hypermind.jarvis.ui.RemovePhoneButton
 import com.hypermind.jarvis.ui.RunOfferCard
 import com.hypermind.jarvis.ui.SecureTouch
+import com.hypermind.jarvis.ui.SiteAnswers
 import com.hypermind.jarvis.ui.StatusHeader
 import com.hypermind.jarvis.ui.TaskPanel
 import com.hypermind.jarvis.ui.TaskPanelActions
+import com.hypermind.jarvis.ui.ThoughtCloud
 import com.hypermind.jarvis.ui.UserActionIntents
 import com.hypermind.jarvis.ui.VoiceControls
 import com.hypermind.jarvis.ui.theme.JarvisTheme
@@ -306,6 +309,7 @@ class MainActivity : FragmentActivity() {
                 )
             }
         }
+        SiteQuestion(app)
         // The one status line, on every tab (docs/23 §7).
         StatusHeader(presentation) { action -> onUserAction(graph, action) }
         TabRow(selectedTabIndex = tab) {
@@ -457,6 +461,37 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** A web read waiting for the user, as the character's thought, on every tab. */
+    @Composable
+    private fun SiteQuestion(app: JarvisApplication) {
+        val tracker = app.graph.taskTracker
+        val presentation by app.graph.presentation.collectAsState()
+        val snapshot by tracker.snapshot.collectAsState()
+        val busy by tracker.busy.collectAsState()
+        val asked = PanelContent.of(snapshot, presentation) as? PanelContent.Confirm ?: return
+        val choice = ConfirmationText.siteChoice(asked.pending) ?: return
+        val presence = stepUpPresence()
+        ThoughtCloud(
+            pending = asked.pending,
+            choice = choice,
+            busy = busy,
+            answers =
+                SiteAnswers(
+                    everyTime = { tracker.approve(asked.taskId, asked.pending, presence = presence) },
+                    once = { tracker.approve(asked.taskId, asked.pending, rememberSite = true, presence = presence) },
+                    decline = { tracker.decline(asked.taskId, asked.pending) },
+                ),
+        )
+    }
+
+    private fun stepUpPresence() =
+        BiometricPresence(
+            this,
+            title = getString(R.string.step_up_title),
+            subtitle = getString(R.string.step_up_subtitle),
+            cancel = getString(R.string.step_up_cancel),
+        )
+
     /**
      * docs/23 §7: the status header and the task panel, both reading the app's
      * one presentation stream and the task tracker (the server's answers).
@@ -491,13 +526,7 @@ class MainActivity : FragmentActivity() {
         LaunchedEffect(answer) {
             if (answer != null && voiceView.tts == VoicePlacement.DEVICE) speaker?.speak(answer)
         }
-        val presence =
-            BiometricPresence(
-                this,
-                title = getString(R.string.step_up_title),
-                subtitle = getString(R.string.step_up_subtitle),
-                cancel = getString(R.string.step_up_cancel),
-            )
+        val presence = stepUpPresence()
         runOffer.value?.let { offer ->
             RunOfferCard(
                 offer = offer,
@@ -519,7 +548,7 @@ class MainActivity : FragmentActivity() {
                         // words play no part in the expression (OD-CHAR-4).
                         app.character.onActivity()
                     },
-                    approve = { taskId, pending -> graph.taskTracker.approve(taskId, pending, presence) },
+                    approve = { taskId, pending -> graph.taskTracker.approve(taskId, pending, presence = presence) },
                     decline = { taskId, pending -> graph.taskTracker.decline(taskId, pending) },
                     cancel = { graph.taskTracker.cancel() },
                     retry = { graph.taskTracker.retry() },

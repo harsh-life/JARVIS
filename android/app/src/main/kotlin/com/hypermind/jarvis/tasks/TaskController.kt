@@ -67,6 +67,7 @@ class TaskController(
     override suspend fun approve(
         taskId: String,
         pending: PendingAction,
+        rememberSite: Boolean,
         presence: UserPresence,
     ): Outcome {
         if (ConfirmationText.of(pending).needsStepUp) {
@@ -74,7 +75,7 @@ class TaskController(
             if (attested !is StepUpResult.Attested) return Outcome.StepUpBlocked(attested)
         }
         val token = tokenFor(taskId, pending) ?: return Outcome.Unreachable
-        return call { api().confirmTask(accessToken(), taskId, token, approve = true) }
+        return call { api().confirmTask(accessToken(), taskId, token, approve = true, rememberSite) }
     }
 
     /** A replayed response withholds the token; the owner fetches it from the task. */
@@ -113,9 +114,11 @@ interface TaskOperations {
 
     suspend fun cancel(taskId: String): TaskController.Outcome
 
+    /** [rememberSite]: the user chose "ask once" for the site the pending action offers. */
     suspend fun approve(
         taskId: String,
         pending: PendingAction,
+        rememberSite: Boolean = false,
         presence: UserPresence,
     ): TaskController.Outcome
 

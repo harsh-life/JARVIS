@@ -65,6 +65,13 @@ def samples() -> list[dict]:
             capability="app.interact", operation="force_stop", tool_id="device.app_interact", arguments={},
             risk_category=RiskCategory.HIGH_IRREVERSIBLE, requires_step_up=True,
             resource_scope={"package_name": "com.wallet.pay"}))),
+        ("awaiting_web_read", _result(AgentTaskStatus.AWAITING_CONFIRMATION, pending=_pending(
+            capability="net.request", operation="get", tool_id="net.request", resource_scope=None,
+            arguments={"url": "https://news.example/today?topic=space"}, remember_site="https://news.example"))),
+        ("awaiting_protected_read", _result(AgentTaskStatus.AWAITING_CONFIRMATION, pending=_pending(
+            capability="device.read", operation="read_screen", tool_id="device.read", arguments={},
+            risk_category=RiskCategory.HIGH_IRREVERSIBLE, requires_step_up=True,
+            resource_scope={"package_name": "com.wallet.pay"}))),
         ("waiting_for_platform", _result(AgentTaskStatus.WAITING_FOR_PLATFORM, waiting_for=PlatformWait(
             dependency="shizuku", device_id=DEVICE, expires_at=WHEN))),
         ("failed_platform", _result(AgentTaskStatus.FAILED, failure=AgentFailure(

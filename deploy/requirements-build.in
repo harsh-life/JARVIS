@@ -1,3 +1,8 @@
 # What building the server's own package needs (pyproject.toml [build-system]),
 # locked with its dependencies in deploy/requirements.lock.
 setuptools>=68
+
+# One numpy for every Python the server runs on. Newer numpy needs Python 3.12, so
+# the lock would hold two, chosen by Python version - and the pip that comes with
+# Ubuntu 22.04's Python 3.11 (a release candidate) then picks neither.
+numpy<2.5

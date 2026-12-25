@@ -82,6 +82,23 @@ Mem0 scopes memories by an entity id (e.g. `user_id`). JARVIS needs owner-privat
 
 This makes cross-user isolation structural (different scopes) *and* logical (the predicate), matching `11` §8.
 
+### 2.4 Memory only when it is needed
+
+A vector store always returns its nearest facts, related or not. A task is given only facts scoring at least `memory.mem0.min_relevance` (default 0.56 on Mem0's 0–1 scale), at most `memory_top_k` of them. Most tasks then hold no private data, so their web reads need no approval (HARD-AI-1). The owner's own search (`GET /memory?query=`) is never cut off.
+
+Measured on 2026-12-25 with `bge-small-en-v1.5`, 20 facts and 43 hand-written requests (before the `memory_top_k` limit):
+
+| `min_relevance` | Needed facts kept | Unrelated tasks given no memory |
+|---|---|---|
+| 0 (no cut-off) | 22 of 22 | 0 of 22 |
+| 0.50 | 22 of 22 | 5 of 22 |
+| **0.56** | 17 of 22 | 16 of 22 |
+| 0.60 | 7 of 22 | 21 of 22 |
+
+The five facts missed at 0.56 were only indirectly related ("suggest a dinner recipe" does not reach "is vegetarian"). The sample is small; lower the value if JARVIS forgets too much. Another embedder needs its own value.
+
+Automatic merging of similar facts was measured and rejected. "is vegetarian" and "is not vegetarian" score 0.93 cosine similarity, and "after 10 am" and "after 3 pm" 0.94, as high as real rewordings (0.93–0.99). Only exact duplicates are merged (§4).
+
 ---
 
 ## 3. What gets written, and when
@@ -129,6 +146,7 @@ memory:
     collection: hypermind_memories    # exists
     path: ./data/mem0_storage         # exists
     embedder: bge-small-en-v1.5       # exists
+    min_relevance: 0.56               # §2.4
     mode: jarvis_extraction           # [PROPOSED] a | b per §2.2 (metering_proxy)
     extraction_model: null            # [PROPOSED] entry shaped like agent.primary; null = task's primary
   writes_enabled_default: true

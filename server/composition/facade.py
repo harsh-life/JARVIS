@@ -219,6 +219,7 @@ class AgentTaskFacade:
         approve: bool,
         step_up_fresh: bool,
         audit: AuditLogger,
+        remember_site: bool = False,
     ) -> AgentResult:
         with self._secret_scope(session, audit):
             try:
@@ -229,6 +230,7 @@ class AgentTaskFacade:
                     confirmation_token=confirmation_token,
                     approve=approve,
                     step_up_fresh=step_up_fresh,
+                    remember_site=remember_site,
                 ))
             except TaskNotFound:
                 raise AppError(ErrorCode.NOT_FOUND, "not found") from None

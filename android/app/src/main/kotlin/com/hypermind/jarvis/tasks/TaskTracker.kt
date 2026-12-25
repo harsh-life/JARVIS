@@ -131,8 +131,9 @@ class TaskTracker(
     fun approve(
         taskId: String,
         pending: PendingAction,
+        rememberSite: Boolean = false,
         presence: UserPresence,
-    ): Boolean = act { tasks.approve(taskId, pending, presence) }
+    ): Boolean = act { tasks.approve(taskId, pending, rememberSite, presence) }
 
     fun decline(
         taskId: String,

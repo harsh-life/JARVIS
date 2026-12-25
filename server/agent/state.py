@@ -63,6 +63,9 @@ class PendingStep:
     # The narrowing the proposal itself named (before the tool's natural scope
     # was merged in) — what a later re-authorization must match again.
     requested_scope: dict[str, str] | None = None
+    # Set when the user may answer "ask once": the site whose further reads this
+    # approval can also cover, for this task only.
+    remember_site: str | None = None
 
     def expired(self, now: datetime | None = None) -> bool:
         return (now or datetime.now(timezone.utc)) >= self.expires_at
@@ -106,6 +109,12 @@ class TaskState:
     # own request has, so the answer may repeat words the user never said.
     private_data: bool = False
     outside_text: bool = False
+    # Sites the user chose to be asked about once: their reads run without a new
+    # approval until the task ends or it opens a protected (sensitive or payment) app.
+    approved_sites: set[str] = field(default_factory=set)
+    protected_app_seen: bool = False
+    # Apps whose reading the user declined: not proposed to them again in this task.
+    declined_reads: set[str] = field(default_factory=set)
     messages: list[ChatMessage] = field(default_factory=list)
     activations: list[Activation] = field(default_factory=list)
     iterations: int = 0

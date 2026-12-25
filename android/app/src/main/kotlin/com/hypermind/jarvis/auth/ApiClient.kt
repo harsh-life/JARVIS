@@ -388,6 +388,7 @@ class ApiClient(
         taskId: String,
         confirmationToken: String,
         approve: Boolean,
+        rememberSite: Boolean = false,
     ): TaskView =
         raw(
             Request
@@ -398,6 +399,8 @@ class ApiClient(
                     buildJsonObject {
                         put("confirmation_token", confirmationToken)
                         put("approve", approve)
+                        // Sent only when chosen: the server names the site itself.
+                        if (approve && rememberSite) put("remember_site", true)
                     }.toString().toRequestBody(JSON),
                 ).build(),
             taskHttp,

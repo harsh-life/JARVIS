@@ -163,6 +163,9 @@ data class AppPolicy(
     val payment: Set<String> = emptySet(),
 ) {
     fun isClassified(pkg: String): Boolean = pkg in nonSensitive || pkg in sensitive || pkg in payment
+
+    /** Sensitive or payment: nothing is observed there unless the user approved that one read. */
+    fun isProtected(pkg: String): Boolean = pkg in sensitive || pkg in payment
 }
 
 data class DeviceLocalState(

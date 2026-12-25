@@ -15,7 +15,10 @@ operation's `resource_scope` (never model-judged):
 | unclassified (the default for every app) | **denied** — never confirmable | **denied** | the registry tier |
 | `non_sensitive` | the registry tier | allowed (its tier) | the registry tier |
 | `sensitive` | at least `consequential` | **denied** | at least `consequential` |
-| `payment` | `high_irreversible` (confirmation + step-up) | **denied** | at least `consequential` |
+| `payment` | `high_irreversible` (confirmation + step-up) | **denied** | `high_irreversible` (confirmation + step-up) |
+
+Each approval covers one read of one app. A standing grant never replaces it, and
+an unattended run can never read these apps at all.
 
 "Not classified" is never treated as permission to act. Reading an unclassified
 app stays at its registry tier: the server cannot tell what it is, so the app's
@@ -126,8 +129,7 @@ class AppClassification:
             return ScopeConstraint()
         app_class = self.classify((resource_scope or {}).get("package_name"))
         if key in _READING:
-            private = app_class in (AppClass.SENSITIVE, AppClass.PAYMENT)
-            return ScopeConstraint(minimum_tier=RiskCategory.CONSEQUENTIAL if private else None)
+            return ScopeConstraint(minimum_tier=_MINIMUM_TIER[app_class] if app_class is not None else None)
         if key in _SCREENSHOT:
             if app_class is AppClass.NON_SENSITIVE:
                 return ScopeConstraint()

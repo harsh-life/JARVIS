@@ -83,6 +83,13 @@ fabricated, never unfiltered.
 
 A fact the caller cannot see answers `404`, indistinguishable from none (04 §7).
 
+### What a task is given
+
+A task gets at most `agent.bounds.memory_top_k` facts, each scoring at least
+`memory.mem0.min_relevance` (0.56) against the request; often none. If JARVIS
+misses facts it should use, lower the value (0.50 keeps more, with more unrelated
+ones); `0` always gives the nearest facts. Measurements: docs/21 §2.4.
+
 ## 4. Automatic memory formation (`auto_extract`)
 
 With `memory.auto_extract: true`, when a task **completes** in `execute` mode the

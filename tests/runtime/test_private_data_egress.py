@@ -9,12 +9,15 @@ exact URL; a run with nobody present is refused.
 from __future__ import annotations
 
 import dataclasses
+import uuid
 
 import pytest
 
 from server.agent import context as ctx
+from server.agent.sites import site_of
 from server.memory.extraction import extraction_messages
 from server.memory.gate import MemoryWriteGate
+from server.storage.models import AuditEvent as AuditEventRow
 from server.tools.platforms import net_request_tool
 from shared.schemas.agent import ExecutionPlatform
 from shared.schemas.enums import FactType, Visibility
@@ -72,6 +75,84 @@ async def test_a_request_after_a_file_was_read_needs_approval_of_its_exact_url(m
     h.model.push(final())
     declined = await h.confirm(alice, again["task_id"], again["confirmation_token"], approve=False)
     assert declined.status_code == 200 and net.operations() == ["get"]
+
+
+# ── "ask once" for one site ────────────────────────────────────────────────
+
+ONCE = {"remember_site": True}
+
+
+def get(url: str) -> str:
+    return call("net.request", "get", args={"url": url})
+
+
+async def paused_after_a_private_read(h, actor, url=URL, *, grants=True):
+    if grants:
+        await h.grant(actor, "file.read")
+        await h.grant(actor, "net.request")
+    f = await h.file(actor, None, Visibility.PRIVATE, f"{uuid.uuid4().hex}.txt")
+    h.model.push(ask("file.read"), ask("net.request"), call("files.read", "read_file", ref=f), get(url))
+    return pending_of(await h.submit(actor))
+
+
+async def test_ask_once_covers_further_reads_of_that_site_only(make_harness, tools, net):
+    h = await make_harness(extra_tools=tools)
+    alice = await h.user("alice")
+    paused = await paused_after_a_private_read(h, alice)
+    assert paused["pending"]["remember_site"] == "https://site.example"
+    h.model.push(get("https://site.example/a?x=1"), get("https://SITE.example:443/b"), get("https://other.example/"))
+    other = pending_of(await h.confirm(alice, paused["task_id"], paused["confirmation_token"], extra_body=ONCE))
+    assert net.operations() == ["get", "get", "get"]
+    assert other["pending"]["remember_site"] == "https://other.example"
+    accepted = await h.rows(AuditEventRow, AuditEventRow.action == "confirmation.accepted")
+    assert [r.resource for r in accepted].count("tool:net.request.get:site_for_task") == 1
+
+
+async def test_ask_once_never_covers_sending(make_harness, tools, net):
+    h = await make_harness(extra_tools=tools)
+    alice = await h.user("alice")
+    paused = await paused_after_a_private_read(h, alice)
+    h.model.push(call("net.request", "post", args={"url": URL, "body": "x"}))
+    post = pending_of(await h.confirm(alice, paused["task_id"], paused["confirmation_token"], extra_body=ONCE))
+    assert post["pending"]["operation"] == "post" and post["pending"]["remember_site"] is None
+    # Asking for it anyway approves this one request and nothing more.
+    h.model.push(call("net.request", "post", args={"url": URL, "body": "x"}))
+    again = pending_of(await h.confirm(alice, post["task_id"], post["confirmation_token"], extra_body=ONCE))
+    assert again["pending"]["operation"] == "post" and net.operations() == ["get", "post"]
+
+
+async def test_ask_once_ends_with_the_task(make_harness, tools, net):
+    h = await make_harness(extra_tools=tools)
+    alice = await h.user("alice")
+    paused = await paused_after_a_private_read(h, alice)
+    h.model.push(final())
+    done = await h.confirm(alice, paused["task_id"], paused["confirmation_token"], extra_body=ONCE)
+    assert done.status_code == 200
+    await paused_after_a_private_read(h, alice, grants=False)
+    assert net.operations() == ["get"]
+
+
+async def test_declining_remembers_nothing(make_harness, tools, net):
+    h = await make_harness(extra_tools=tools)
+    alice = await h.user("alice")
+    paused = await paused_after_a_private_read(h, alice)
+    h.model.push(GET)
+    pending_of(await h.confirm(alice, paused["task_id"], paused["confirmation_token"], approve=False, extra_body=ONCE))
+    assert net.calls == []
+
+
+@pytest.mark.parametrize("url, site", [
+    ("https://site.example/a", "https://site.example"),
+    ("HTTPS://Site.Example:443", "https://site.example"),
+    ("http://site.example", "http://site.example"),
+    ("https://site.example:8443/a", "https://site.example:8443"),
+    ("https://site.example@other.example/", "https://other.example"),
+    ("https://sub.site.example", "https://sub.site.example"),
+    ("https://site.example:bad/", None), ("https://", None), ("ftp://site.example", None),
+    ("https://s\u0456te.example/", None), ("https://a b/", None), ("https://[::1]/", None), (None, None), ({}, None),
+])
+def test_what_counts_as_one_site(url, site):
+    assert site_of(url) == site
 
 
 async def test_a_failed_read_leaves_requests_automatic(make_harness, tools, net):

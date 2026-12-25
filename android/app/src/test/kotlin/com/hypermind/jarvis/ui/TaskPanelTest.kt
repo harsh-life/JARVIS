@@ -105,6 +105,8 @@ class TaskPanelTest {
         assertEquals("Risk: cannot be undone", riskLabel(RiskCategory.HIGH_IRREVERSIBLE))
         assertEquals("Risk: acts on your behalf", riskLabel(RiskCategory.CONSEQUENTIAL))
         assertTrue(RiskCategory.entries.all { riskLabel(it).startsWith("Risk:") })
+        val read = (sample("awaiting_protected_read") as TaskView.NeedsConfirmation).pending
+        assertEquals("Risk: reads private information", riskLabel(read))
     }
 
     @Test

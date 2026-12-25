@@ -205,6 +205,9 @@ class PendingAction(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     resource_scope: dict[str, str] | None = None
     requires_step_up: bool = False
+    # A web read may be approved once for its whole site: the site that choice
+    # would cover, for this task. `None`: this action is approved on its own.
+    remember_site: str | None = None
     confirmation_token: str
     expires_at: datetime
 

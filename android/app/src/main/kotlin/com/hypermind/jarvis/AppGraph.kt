@@ -288,6 +288,7 @@ class AppGraph(
         // The server hears when the Accessibility service comes or goes, so a
         // task waiting on it can be told why (informational, never authority).
         JarvisAccessibilityService.onAvailabilityChanged(::reportPlatforms)
+        JarvisAccessibilityService.isProtected = { appPolicy.current()?.isProtected(it) == true }
         // Shizuku coming back (after a reboot and re-pairing) is reported at
         // once, so a task waiting for it can be resumed server-side.
         shizuku.onAvailabilityChanged(::reportPlatforms)

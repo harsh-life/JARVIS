@@ -80,6 +80,27 @@ class TaskSampleTest {
     }
 
     @Test
+    fun `a web read offers ask once for the server's site, and nothing else does`() {
+        val read = (view("awaiting_web_read") as TaskView.NeedsConfirmation).pending
+        val choice = ConfirmationText.siteChoice(read)!!
+        assertTrue(choice.explanation.contains("https://news.example until this task ends"))
+        assertEquals(listOf("url: \"https://news.example/today?topic=space\""), choice.details)
+        for (other in listOf("awaiting_confirmation", "awaiting_step_up", "awaiting_protected_read")) {
+            assertNull(ConfirmationText.siteChoice((view(other) as TaskView.NeedsConfirmation).pending))
+        }
+        // Never offered in place of step-up, whatever the server sent.
+        assertNull(ConfirmationText.siteChoice(read.copy(requiresStepUp = true)))
+    }
+
+    @Test
+    fun `reading a payment app says so and asks for step-up`() {
+        val screen =
+            ConfirmationText.of((view("awaiting_protected_read") as TaskView.NeedsConfirmation).pending)
+        assertTrue(screen.needsStepUp)
+        assertTrue(screen.warning!!.contains("reads private information"))
+    }
+
+    @Test
     fun `an unreadable response is a failure, never a guess`() {
         assertTrue(TaskView.parse(200, "{\"task_id\":\"x\",\"status\":\"done\"}") is TaskView.Failed)
         assertTrue(TaskView.parse(200, "not json") is TaskView.Failed)

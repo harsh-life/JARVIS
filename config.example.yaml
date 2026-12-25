@@ -77,6 +77,7 @@ memory:
     path: "./data/mem0_storage"    # owner-only (0700); plaintext at rest — see docs/RUNNING_MEMORY.md §5
     embedder: "bge-small-en-v1.5"
     embedder_cache: "./data/models"
+    min_relevance: 0.56            # a task gets only facts at least this close to it; 0 = always the nearest
     mode: "jarvis_extraction"      # the only mode
 
 # Knowledge Vault (11 §7, docs/21 §5): curated markdown in a Git repository,
@@ -217,9 +218,11 @@ android:
   # docs/CAPABILITY_MATRIX.md §5.1 — the owner's sensitive-app classification.
   # An app in none of these lists is UNCLASSIFIED: JARVIS may read it (with the
   # user's grant) but never tap, type, swipe, launch or stop it, and never
-  # screenshot it. `sensitive` apps need confirmation for every UI action;
-  # `payment` apps need confirmation plus fresh re-authentication. Screenshots
-  # only ever of `non_sensitive` apps.
+  # screenshot it. `sensitive` apps need confirmation for every read and UI
+  # action; `payment` apps need confirmation plus fresh re-authentication for
+  # each. Screenshots only ever of `non_sensitive` apps. List your banking,
+  # payment, health, message and authenticator apps here: until you do, JARVIS
+  # cannot tell them from any other app.
   app_classification:
     non_sensitive: []                  # e.g. [com.android.settings]
     sensitive: []                      # e.g. [com.whatsapp]
