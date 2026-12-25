@@ -97,15 +97,15 @@ BROWSER_USE_RUNTIME = AgentRuntimeProfile(
 # by a reviewed PR: until then the runtime cannot be enabled.
 #
 # Pinned by a reviewed PR. Built, smoke-tested and published by
-# `runtime-image.yml` on the push-to-main run triggered by PR #71's merge
-# (commit 615544fd55066c53ff26b9e431ef47e743e95a0a: browser-use 0.13.10 with
-# the security overrides in runtime/browser_use/overrides.txt):
-# https://github.com/harsh-life/JARVIS/actions/runs/48422867101/job/148728562104
+# `runtime-image.yml` on the push-to-main run triggered by PR #81's merge
+# (commit 21ba531c2479cf3be3491a3d7916d232141be557: browser-use 0.13.10 with
+# the security overrides in runtime/browser_use/overrides.txt, now pypdf 7.2.0):
+# https://github.com/harsh-life/JARVIS/actions/runs/51721539383/job/159889147615
 # — the digest ghcr.io serves for the image that job pushed under that commit's
 # tag (the job's step summary is not exposed by GitHub's API; the same lookup
-# returns the previous pin, sha256:0d1d6c18…, for PR #42's commit f482fdb9).
+# returns the previous pin, sha256:6156b60f…, for PR #71's commit 615544fd).
 BROWSER_USE_IMAGE: str | None = (
-    "ghcr.io/harsh-life/jarvis-browser-use@sha256:6156b60f8efb9d00d1d351dd519e5842e03baf0108b3a0339f9f5f53f1ae1212"
+    "ghcr.io/harsh-life/jarvis-browser-use@sha256:33d912f93be412c5a2c035e6f0eb49dbfb03b01a90c4382fac5c2e9c8a51fb6c"
 )
 
 REGISTERED_RUNTIMES: Mapping[str, AgentRuntimeProfile] = MappingProxyType({
