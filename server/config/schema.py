@@ -927,9 +927,12 @@ class AgentContainersConfig(StrictModel):
     * `podman` — the rootless Podman binary (absolute path);
     * `run_dir` — where each run's private workspace (sockets, scratch) is
       made; required when enabled;
-    * `ignore_cgroups` — only where the host does not delegate cgroups to the
-      server's user: the memory, CPU and process limits are then not enforced
-      (recorded as a residual in BR-T2);
+    * `memory_mb`, `cpus`, `pids_limit` — each run's limits, applied by a
+      systemd user scope around the container and read back at every start;
+      startup fails where they do not take effect;
+    * `ignore_cgroups` — only for a host with no systemd user manager for the
+      server's user: runs then have NO memory, CPU or process limit, and
+      startup logs a warning (recorded as a residual in BR-T2);
     * `reconcile_interval_seconds` — at most 600 (docs/29 §25.2: every 10
       minutes)."""
 

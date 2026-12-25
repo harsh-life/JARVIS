@@ -230,10 +230,16 @@ jobs:
           echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" \
             | sudo tee /etc/apt/sources.list.d/gvisor.list
           sudo apt-get update
-          sudo apt-get install -y podman uidmap runsc
+          sudo apt-get install -y podman uidmap runsc dbus-user-session
           # Ubuntu 24.04 confines unprivileged user namespaces with AppArmor;
           # rootless Podman needs them on this runner.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # A systemd user manager for the runner's user: a run's memory, CPU
+          # and process limits are those of its systemd user scope.
+          sudo loginctl enable-linger "$USER"
+          sudo systemctl restart "user@$(id -u).service"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
           podman info --format '{{.Host.Security.Rootless}}' | grep -qx true
           podman --runtime=runsc info --format '{{.Host.OCIRuntime.Name}}' | grep -qx runsc
 
@@ -245,14 +251,20 @@ jobs:
       - name: Container boundary (AGENT-T12, AGENT-T13; docs/29 §21)
         env:
           HYPERMIND_REQUIRE_CONTAINER_STACK: "1"
-          # GitHub's runner does not delegate cgroups to the runner user.
-          HYPERMIND_CONTAINER_IGNORE_CGROUPS: "1"
+        # With the resource limits on, as the server runs by default; the live
+        # tests read the applied limits from the sandbox's cgroup.
         run: >-
           python -m pytest -q
           tests/execution/test_containers_live.py
           tests/execution/test_containers.py
           tests/execution/test_egress_proxy.py
           tests/agents/test_browser_live.py
+
+      - name: Container boundary without limits (ignore_cgroups)
+        env:
+          HYPERMIND_REQUIRE_CONTAINER_STACK: "1"
+          HYPERMIND_CONTAINER_IGNORE_CGROUPS: "1"
+        run: python -m pytest -q tests/execution/test_containers_live.py
 
   android:
     # docs/23 §8: Kotlin lint and unit tests from the first commit. Like the job

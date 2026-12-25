@@ -311,10 +311,35 @@ boundary.
    signed apt repository, both run by the JARVIS server's own **non-root**
    user (with `/etc/subuid`/`subgid` ranges). On Ubuntu 24.04 also
    `sysctl kernel.apparmor_restrict_unprivileged_userns=0`. Check:
-   `podman --runtime=runsc info` reports `rootless: true`. Delegate cgroups
-   to that user (a systemd user slice) so memory/CPU/pids limits hold; on a
-   host where you cannot, `ignore_cgroups: true` runs without them — a
-   documented residual (docs/OD_A1_BR_T2.md §3g, §5).
+   `podman --runtime=runsc info` reports `rootless: true`. Set up the
+   resource limits too (next paragraph).
+
+   **Resource limits.** Rootless gVisor cannot set up a container's cgroup
+   (google/gvisor#11543), with or without cgroup delegation, so Podman's own
+   `--memory`/`--cpus`/`--pids-limit` limit nothing here. JARVIS applies
+   `memory_mb` (no swap), `cpus` and `pids_limit` from outside: each run's
+   container lives in its own transient systemd **user** scope
+   (`jarvis-run-<run id>.scope`). That needs cgroup v2 and a running systemd
+   user manager for the server's user, with the memory, cpu and pids
+   controllers (systemd's default):
+
+   ```bash
+   sudo apt-get install -y dbus-user-session
+   sudo loginctl enable-linger <user>        # a user manager without a login
+   # in the server's environment, when it runs as a system service:
+   XDG_RUNTIME_DIR=/run/user/<uid>
+   ```
+
+   The server puts a test process in such a scope at startup, reads the
+   limits back from the kernel, and **refuses to start** if they did not take
+   effect; it reads them again from every run's sandbox and removes a run
+   without them. Look at a live run's with
+   `systemctl --user show 'jarvis-run-*.scope' -p MemoryMax -p CPUQuotaPerSecUSec -p TasksMax`.
+   The limits cover the whole sandbox (gVisor's own processes and memory
+   included), and a run that exceeds its memory is ended. On a host where
+   this is not possible, `ignore_cgroups: true` runs with **no memory, CPU or
+   process limit at all**; startup logs a warning that says so — a documented
+   residual (docs/OD_A1_BR_T2.md §3g, §5).
 2. **Image.** CI builds, smoke-tests and publishes the runtime image
    (`.github/workflows/runtime-image.yml`) and prints its digest; a reviewed
    PR pins it in `server/agents/registry/runtimes.py` (`BROWSER_USE_IMAGE`).
@@ -357,7 +382,9 @@ run are removed and audited (`agent.orphan.deprovisioned`).
 Tests: `HYPERMIND_REQUIRE_CONTAINER_STACK=1 python -m pytest
 tests/execution/test_containers_live.py tests/agents/test_browser_live.py`
 as that unprivileged user, with `HYPERMIND_TEST_BROWSER_IMAGE` set to a
-local image digest (CI job `containers`).
+local image digest (CI job `containers`). They include the applied resource
+limits; `HYPERMIND_CONTAINER_IGNORE_CGROUPS=1` skips those on a host without a
+systemd user manager.
 
 **What the egress proxy does and does not enforce** (`docs/ADR_EGRESS_TLS_ORIGIN.md`).
 It enforces the CONNECT host (exact, from JARVIS's list), resolves it itself,
