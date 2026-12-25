@@ -102,7 +102,10 @@ fun ThoughtCloud(
                 choice.details.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 screen.warning?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Text(choice.explanation, style = MaterialTheme.typography.bodySmall)
-                Text("This question expires at ${pending.expiresAt}.", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "This question expires at ${clockTime(pending.expiresAt)}.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 Button(enabled = !busy, onClick = answers.everyTime, modifier = Modifier.fillMaxWidth()) {
                     Text(choice.everyTime)
                 }

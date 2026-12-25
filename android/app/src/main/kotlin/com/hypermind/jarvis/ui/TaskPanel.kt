@@ -260,7 +260,10 @@ fun ConfirmationCard(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Text("This approval expires at ${pending.expiresAt}.", style = MaterialTheme.typography.bodySmall)
+            Text(
+                "This approval expires at ${clockTime(pending.expiresAt)}.",
+                style = MaterialTheme.typography.bodySmall,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(enabled = !busy, onClick = onApprove) {
                     Text(if (screen.needsStepUp) "Verify and approve" else "Approve")

@@ -1,5 +1,6 @@
 package com.hypermind.jarvis.presentation
 
+import com.hypermind.jarvis.contract.ConfirmationText.ReadKind
 import com.hypermind.jarvis.contract.RiskCategory
 
 /**
@@ -68,10 +69,16 @@ object PresentationText {
         }
 
     private fun confirmation(state: PresentationState): Wording {
+        val verify = if (state.stepUpRequired) " Approving asks you to verify it is you." else ""
         val detail =
-            when (state.riskTierPending) {
-                RiskCategory.HIGH_IRREVERSIBLE -> "This cannot be undone. Approving asks you to verify it is you."
-                RiskCategory.CONSEQUENTIAL -> "This acts on your behalf. Review exactly what will happen."
+            when {
+                state.readPending == ReadKind.PRIVATE_APP -> "This reads private information from an app.$verify"
+                state.readPending == ReadKind.WEB_PAGE ->
+                    "This opens a web page, and the site sees the address. Check the address first.$verify"
+                state.riskTierPending == RiskCategory.HIGH_IRREVERSIBLE ->
+                    "This cannot be undone. Approving asks you to verify it is you."
+                state.riskTierPending == RiskCategory.CONSEQUENTIAL ->
+                    "This acts on your behalf. Review exactly what will happen."
                 else -> "Review exactly what will happen."
             }
         val stepUp =

@@ -1,5 +1,6 @@
 package com.hypermind.jarvis.presentation
 
+import com.hypermind.jarvis.contract.ConfirmationText
 import com.hypermind.jarvis.contract.PlatformDependency
 import com.hypermind.jarvis.contract.RiskCategory
 import java.time.Instant
@@ -25,6 +26,8 @@ data class PresentationState(
     val taskStatus: TaskPhase,
     /** The pending action's server-assigned risk tier, while one awaits the user. */
     val riskTierPending: RiskCategory? = null,
+    /** The pending action only reads, and what kind of thing: kind only, never which app or address. */
+    val readPending: ConfirmationText.ReadKind? = null,
     /** The pending action needs a user-presence step-up before approval (docs/23 §3). */
     val stepUpRequired: Boolean = false,
     /** What a `waiting_for_platform` task is waiting for (the *task* waits; no operation does). */
