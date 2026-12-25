@@ -1,4 +1,4 @@
-"""docs/34 ([PROPOSAL] OD-COMP-1): DARWIN's job server as an execution target.
+"""docs/34 (OD-COMP-1): DARWIN's job server as an execution target.
 
 These tests pin what the executor enforces on its own: the fixed requests, the
 fixed connection, the limits, and that a repeated request keeps its key. `ssh` is a

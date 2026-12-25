@@ -279,7 +279,7 @@ def automation_workflow_tool(executor: N8nWorkflowExecutor) -> ToolDefinition:
     )
 
 
-# ── DARWIN's job server (docs/34 [PROPOSAL] OD-COMP-1) ──────────────────
+# ── DARWIN's job server (docs/34, OD-COMP-1) ──────────────────
 
 
 class DarwinJobsAdapter:

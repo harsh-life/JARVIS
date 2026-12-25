@@ -1,4 +1,4 @@
-"""docs/34 ([PROPOSAL] OD-COMP-1) end to end: the agent proposes a DARWIN job, Track B
+"""docs/34 (OD-COMP-1) end to end: the agent proposes a DARWIN job, Track B
 authorizes it and asks the human, and only then is the job server contacted.
 
 Runs the production composition root with the real Security Core and confirmation

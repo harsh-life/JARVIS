@@ -68,7 +68,7 @@ AGENT_DELETE_CAPABILITY = "agent.delete"
 # [PROPOSAL — NOT CANONICAL UNTIL RATIFIED] OD-AUTO-1 (docs/32_AUTOMATION_N8N.md).
 AUTOMATION_WORKFLOW_CAPABILITY = "automation.workflow"
 RUN_WORKFLOW_OPERATION = "run_workflow"
-# [PROPOSAL — NOT CANONICAL UNTIL RATIFIED] OD-COMP-1 (docs/34_DARWIN_JOBS.md).
+# OD-COMP-1, ratified 2026-12-25 (docs/34_DARWIN_JOBS.md).
 COMPUTE_JOBS_CAPABILITY = "compute.jobs"
 
 
@@ -345,7 +345,7 @@ def _registry() -> Mapping[str, CapabilityDefinition]:
             operations=MappingProxyType({RUN_WORKFLOW_OPERATION: RiskCategory.CONSEQUENTIAL}),
             scope_keys=frozenset({"workflow_id"}),
         ),
-        # [PROPOSAL] OD-COMP-1: DARWIN's fixed batch jobs on the operator's job
+        # OD-COMP-1 (ratified): DARWIN's fixed batch jobs on the operator's job
         # server. Reading is automatic. Starting one occupies that machine for up
         # to hours, and cancelling one throws its work away, so both are confirmed.
         CapabilityDefinition(
