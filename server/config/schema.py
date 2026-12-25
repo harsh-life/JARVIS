@@ -1283,6 +1283,43 @@ class AutomationConfig(StrictModel):
     n8n: N8nConfig = Field(default_factory=N8nConfig)
 
 
+# ── DARWIN's job server — [PROPOSAL — NOT CANONICAL UNTIL RATIFIED], OD-COMP-1 ──
+#
+# An *execution target*, not an authority (docs/34_DARWIN_JOBS.md): fixed batch
+# jobs on the operator's own machine, over an SSH key that can do nothing else.
+# Off by default. The model never supplies any of these values.
+
+_SSH_HOST = r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$"
+_SSH_USER = r"^[a-z_][a-z0-9_-]{0,31}$"
+_PLAIN_PATH = r"^/[A-Za-z0-9._/-]{1,512}$"     # no spaces, "%" or "~": ssh would expand them
+
+
+class DarwinJobsConfig(StrictModel):
+    enabled: bool = False
+    host: str | None = Field(default=None, pattern=_SSH_HOST)
+    port: int = Field(default=22, ge=1, le=65535)
+    user: str = Field(default="darwin", pattern=_SSH_USER)
+    # Files on this host, readable by the JARVIS user only. The path is not a
+    # secret; the key it names is, and it never enters this process (OD-COMP-2).
+    identity_file: str | None = Field(default=None, pattern=_PLAIN_PATH)
+    known_hosts_file: str | None = Field(default=None, pattern=_PLAIN_PATH)
+    jobs: list[Literal["hello", "tests", "deadline", "quality", "capacity"]] = Field(
+        default_factory=lambda: ["hello", "tests", "deadline", "quality", "capacity"], min_length=1)
+    timeout_seconds: float = Field(default=40.0, ge=5, le=120)
+
+    @model_validator(mode="after")
+    def _shape(self) -> "DarwinJobsConfig":
+        if self.enabled:
+            for name in ("host", "identity_file", "known_hosts_file"):
+                if getattr(self, name) is None:
+                    raise ValueError(f"compute.darwin.enabled needs {name}")
+        return self
+
+
+class ComputeConfig(StrictModel):
+    darwin: DarwinJobsConfig = Field(default_factory=DarwinJobsConfig)
+
+
 class AppConfig(StrictModel):
     server: ServerConfig = Field(default_factory=ServerConfig)
     agent: AgentSectionConfig = Field(default_factory=AgentSectionConfig)
@@ -1296,6 +1333,8 @@ class AppConfig(StrictModel):
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
     automation: AutomationConfig = Field(default_factory=AutomationConfig)
+    # docs/34 — DARWIN's job server, off by default.
+    compute: ComputeConfig = Field(default_factory=ComputeConfig)
     android: AndroidConfig = Field(default_factory=AndroidConfig)
     # OD-DESK-1 — the desktop companion's login handoff, off by default.
     desktop: DesktopConfig = Field(default_factory=DesktopConfig)

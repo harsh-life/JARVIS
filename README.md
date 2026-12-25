@@ -693,6 +693,7 @@ alembic upgrade head && alembic downgrade base && alembic upgrade head && alembi
 - **Experiment profiles do nothing in production.** Offline harness runs are scripted, not real model output.
 - **Desktop builds are unsigned.** macOS Gatekeeper and Windows SmartScreen will warn. On Wayland the character can't stay on top or remember its position.
 - **The n8n automation target is a proposal**, off by default, local-only and limited to test workflows. See [docs/32_AUTOMATION_N8N.md](docs/32_AUTOMATION_N8N.md).
+- **The connection to DARWIN's job server is a proposal**, off by default. It starts fixed batch jobs over SSH, with your approval each time. It is not the Darwin engine, which is not built. See [docs/34_DARWIN_JOBS.md](docs/34_DARWIN_JOBS.md).
 - **The browser agent's network filter controls hosts and addresses**, not what happens inside an encrypted (TLS) connection. See [docs/ADR_EGRESS_TLS_ORIGIN.md](docs/ADR_EGRESS_TLS_ORIGIN.md).
 
 ---

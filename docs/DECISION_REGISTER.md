@@ -1065,6 +1065,16 @@ new table, `approved_sites` (HARD-AI-4).
 | HARD-APP-1 | Reading the screen or notifications of a `sensitive` app needs confirmation each time; of a `payment` app, confirmation and step-up each time. A declined read is not asked again in that task, and the phone keeps no window information for either class (matrix §5.1). Unclassified apps keep the registry tier; the phone warns at the toggle. | `server/capabilities/app_classification.py`, `AppGrid.kt`, `LastWindow.kt` |
 | HARD-DEP-1 | The host install uses `deploy/requirements.lock` (exact versions with hashes, one version for every Python), audited in CI. | `deploy/bootstrap.sh`, `deploy/lock-requirements.sh` |
 
+## 2S. DARWIN's job server (`[PROPOSAL — NOT CANONICAL UNTIL RATIFIED]`, 2026-12-25)
+
+The owner asked for JARVIS to be connected to DARWIN's job runner. Built off by default. It is
+**not** the Darwin engine of docs/18 §8: that stays deferred, and the real-data gate stays CLOSED.
+
+| ID | Proposal | Where |
+|---|---|---|
+| OD-COMP-1 | A new capability, `compute.jobs`: reading jobs is `low_read`; starting or cancelling one is `consequential`, so it is confirmed every time. The job server is an execution target over a fixed SSH connection. JARVIS's key is limited on the server to these requests. | `server/execution/darwin_jobs.py`, `docs/34_DARWIN_JOBS.md` |
+| OD-COMP-2 | The SSH key is an owner-only file, not a SecretStore entry, so it is not encrypted at rest. | `docs/34_DARWIN_JOBS.md` §7, `docs/DATA_AT_REST.md` |
+
 ## 3. Genuinely unresolved owner decisions
 
 | ID | Question | Why it is the owner's |

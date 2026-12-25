@@ -34,6 +34,7 @@ from uuid import UUID
 
 from server.execution.android import DeviceTransport, UnavailableDeviceTransport, build_operation
 from server.execution.automation import N8nWorkflowExecutor
+from server.execution.darwin_jobs import DarwinJobRunner
 from server.execution.device_observations import render_vision_observation
 from server.execution.process import ConstrainedProcessExecutor
 from server.fs import FilesystemSandbox
@@ -275,6 +276,46 @@ def automation_workflow_tool(executor: N8nWorkflowExecutor) -> ToolDefinition:
         contract=contract,
         operations=_tool_action("run_workflow"),
         adapters={ExecutionPlatform.SERVER: AutomationWorkflowAdapter(executor)},
+    )
+
+
+# ── DARWIN's job server (docs/34 [PROPOSAL] OD-COMP-1) ──────────────────
+
+
+class DarwinJobsAdapter:
+    """`compute.jobs`' operations. Nothing here authorizes, and nothing the job
+    server returns can: its answer goes back as untrusted data."""
+
+    def __init__(self, runner: DarwinJobRunner) -> None:
+        self._runner = runner
+
+    async def execute(self, invocation: ToolInvocation) -> ToolOutput:
+        try:
+            return _ok(await self._runner.run(ExecutionRequest.from_invocation(invocation)))
+        except ExecutionError as exc:
+            return _failed(exc)
+
+
+def darwin_jobs_tool(runner: DarwinJobRunner) -> ToolDefinition:
+    contract = _contract(
+        "compute.darwin_jobs", "compute.jobs", RiskCategory.CONSEQUENTIAL, True,
+        description=(
+            "Fixed jobs on the DARWIN job server, one at a time. Call overview {} first: it lists the "
+            "jobs, their parameters, the commits they can run and recent jobs. "
+            "submit_job {\"job\", \"commit\": <full id>, \"params\": {...}} and cancel_job {\"job_id\"} are "
+            "confirmed by the user. job_status {\"job_id\"} and job_logs {\"job_id\"} read one job. "
+            "A job can take hours: report its id instead of waiting. compute_busy means another job is "
+            "running. After compute_unavailable the same submit_job is safe to repeat: it never starts "
+            "twice. Jobs: " + ", ".join(runner.jobs)
+        ),
+        network={"job_server": "operator-pinned, SSH (compute.darwin.host)"},
+        # Longer than the runner's own limit, so that it ends the connection itself.
+        timeout_seconds=int(runner.timeout_seconds) + 10,
+    )
+    return ToolDefinition(
+        contract=contract,
+        operations=_tool_action("overview", "job_status", "job_logs", "submit_job", "cancel_job"),
+        adapters={ExecutionPlatform.SERVER: DarwinJobsAdapter(runner)},
     )
 
 

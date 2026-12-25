@@ -88,6 +88,11 @@ class ExecutionErrorCode(str, Enum):
     # An identical request may already have reached the target and its outcome
     # is unknown (or another attempt holds it): never repeated automatically.
     OUTCOME_UNCERTAIN = "outcome_uncertain"
+    # docs/34 (DARWIN jobs, [PROPOSAL]): no usable answer from the job server;
+    # the job server refused the request; it is already running a job.
+    COMPUTE_UNAVAILABLE = "compute_unavailable"
+    COMPUTE_REFUSED = "compute_refused"
+    COMPUTE_BUSY = "compute_busy"
 
 
 class ExecutionError(Exception):
