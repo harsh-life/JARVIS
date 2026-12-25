@@ -81,6 +81,14 @@ jobs:
         # list) made zero orjson calls. Remove these entries when orjson
         # ships a fix, or if JARVIS ever runs a Chroma server or client, or
         # calls orjson itself.
+        # Ignored, checked against the code (2026-12-25): Pillow
+        # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9), a crash in ImageMath's
+        # integer divide and modulo. It affects every release up to 13.0.0,
+        # the latest, so no fix exists. Nothing in JARVIS, the memory set or
+        # the browser-runtime lock references ImageMath or its C module
+        # outside Pillow itself. Remove this entry here and in the
+        # browser-runtime audit below when Pillow ships a fix, or if anything
+        # starts using ImageMath.
         run: >-
           python -m pip_audit --skip-editable
           --ignore-vuln PYSEC-2026-311
@@ -91,11 +99,16 @@ jobs:
           --ignore-vuln PYSEC-2026-4404
           --ignore-vuln PYSEC-2026-4405
           --ignore-vuln PYSEC-2026-4406
+          --ignore-vuln CVE-2026-137940
 
       - name: Audit the browser-runtime lock
         if: matrix.target == 'browser-runtime'
         # Hash-pinned, so no resolution and no install is needed.
-        run: python -m pip_audit --strict --disable-pip --require-hashes -r runtime/browser_use/requirements.lock
+        # Ignored: Pillow's ImageMath crash, for the reason given above.
+        run: >-
+          python -m pip_audit --strict --disable-pip --require-hashes
+          -r runtime/browser_use/requirements.lock
+          --ignore-vuln CVE-2026-137940
 
   codeql:
     runs-on: ubuntu-24.04

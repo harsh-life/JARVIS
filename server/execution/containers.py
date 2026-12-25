@@ -28,6 +28,16 @@ were made before it started.
   the container; `--http-proxy=false` as well;
 * no log kept on the host (`--log-driver=none`): results come back through
   scratch, as data;
+* the run's memory, CPU and process limits, applied from outside: the launch
+  is wrapped in a transient systemd **user scope** of its own (`MemoryMax`,
+  no swap, `CPUQuota`, `TasksMax`), and conmon, the gVisor sandbox and its
+  gofer stay in it (`--cgroups=no-conmon`; Podman moves them to a scope with
+  no limits unless told not to, or unless it sees systemd's `INVOCATION_ID`). gVisor cannot set up a rootless container's
+  cgroup itself (google/gvisor#11543), so it is always told not to try, and
+  Podman's own `--memory`/`--cpus`/`--pids-limit` limit nothing here. The
+  limits are read back from the running sandbox's cgroup at every start, and
+  a run whose limits are not in place is removed. `ignore_cgroups` is the
+  operator's explicit choice to run with no limits at all;
 * labels on every container (`io.jarvis.managed`, `…run_id`, `…agent_id`)
   and a name derived from the run, so the kill path and reconciliation can
   find exactly the run's.
@@ -39,14 +49,17 @@ then SIGKILL after the grace) and `podman rm --force`, always both.
 could have chosen.
 
 Podman is driven only by argv (`asyncio.create_subprocess_exec`, never a
-shell). `ContainerEngine.verify` refuses to run as root, and refuses a
-Podman that is not rootless or has no `runsc`.
+shell). `ContainerEngine.verify` refuses to run as root, refuses a Podman
+that is not rootless or has no `runsc`, and refuses a host where a scope's
+limits do not take effect — or, with `ignore_cgroups`, logs that runs have
+none.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
@@ -54,6 +67,8 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
+
+logger = logging.getLogger("hypermind.execution.containers")
 
 CONTAINER_SOCKETS = "/run/jarvis"
 CONTAINER_SCRATCH = "/scratch"
@@ -128,16 +143,70 @@ class ContainerSpec:
 @dataclass(frozen=True)
 class EngineSettings:
     podman: str
-    ignore_cgroups: bool = False     # the operator's explicit choice where cgroups are not delegated
+    ignore_cgroups: bool = False     # the operator's explicit choice to run with NO resource limits
     memory_mb: int = 2048
     cpus: float = 2.0
     pids_limit: int = 512
     kill_grace_seconds: int = 10
     command_timeout_seconds: float = 120.0
+    systemd_run: str = "/usr/bin/systemd-run"
+
+
+# ── the run's resource limits ───────────────────────────────────────────────
+
+
+def scope_argv(settings: EngineSettings, *, unit: str | None = None) -> list[str]:
+    """What a command is prefixed with to run in a transient systemd user
+    scope that carries the run's limits."""
+
+    return [
+        settings.systemd_run, "--user", "--scope", "--quiet", "--collect",
+        *([f"--unit={unit}"] if unit is not None else []),
+        f"--property=MemoryMax={settings.memory_mb}M",
+        "--property=MemorySwapMax=0",
+        f"--property=CPUQuota={round(settings.cpus * 100, 2):g}%",
+        f"--property=TasksMax={settings.pids_limit}",
+        "--",
+    ]
+
+
+def limits_problem(pid: int, settings: EngineSettings, *, proc: Path = Path("/proc"),
+                   cgroups: Path = Path("/sys/fs/cgroup")) -> str | None:
+    """Why the cgroup v2 limits process `pid` runs under are not the
+    configured ones, or `None` if they are. Read from the kernel, not from
+    what systemd or Podman was asked for. `FileNotFoundError` or
+    `ProcessLookupError` if the process is gone."""
+
+    lines = (proc / str(pid) / "cgroup").read_text(encoding="utf-8").splitlines()
+    path = next((line[3:] for line in lines if line.startswith("0::")), None)
+    if path is None:
+        return "the host has no cgroup v2"
+    group = cgroups / path.lstrip("/")
+
+    def read(name: str) -> str:
+        try:
+            return (group / name).read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            return "absent"      # the controller is not delegated to the user
+
+    memory, pids, cpu = read("memory.max"), read("pids.max"), read("cpu.max")
+    if not (proc / str(pid)).exists():
+        raise ProcessLookupError(pid)
+    if memory != str(settings.memory_mb * 1024 * 1024):
+        return f"memory.max is {memory}"
+    if read("memory.swap.max") not in ("0", "absent"):     # absent: a kernel without swap accounting
+        return "memory.swap.max is not 0"
+    if pids != str(settings.pids_limit):
+        return f"pids.max is {pids}"
+    quota, _, period = cpu.partition(" ")
+    if not (quota.isdigit() and period.isdigit()) or abs(int(quota) / int(period) - settings.cpus) > 0.01:
+        return f"cpu.max is {cpu}"
+    return None
 
 
 def run_argv(spec: ContainerSpec, settings: EngineSettings, *, uid: int, gid: int) -> list[str]:
-    """The exact `podman run` of one run's container."""
+    """The exact launch of one run's container: `podman run`, in the run's
+    own limited scope unless the operator chose to run without limits."""
 
     if uid == 0 or gid == 0:
         raise ContainerError("the container never runs as root")
@@ -145,7 +214,13 @@ def run_argv(spec: ContainerSpec, settings: EngineSettings, *, uid: int, gid: in
         f"--runtime={RUNTIME}",
         "--runtime-flag=network=none",
         "--runtime-flag=host-uds=open",
-        *(["--runtime-flag=ignore-cgroups"] if settings.ignore_cgroups else []),
+        # Rootless, gVisor cannot set up the container's cgroup and would not
+        # start; the scope around the launch carries the limits instead.
+        "--runtime-flag=ignore-cgroups",
+        # Keeps conmon, and the sandbox it starts, in that scope: Podman would
+        # move them to one with no limits, unless it happened to see the
+        # INVOCATION_ID systemd-run sets.
+        "--cgroups=no-conmon",
         "--network=none",
         "--read-only",
         "--read-only-tmpfs=false",
@@ -171,7 +246,8 @@ def run_argv(spec: ContainerSpec, settings: EngineSettings, *, uid: int, gid: in
         "--mount=type=tmpfs,dst=/tmp,ro=true,tmpfs-size=1k",
         *[f"--env={key}={value}" for key, value in sorted(spec.env.items())],
     ]
-    return [settings.podman, "run", "--detach", *flags, spec.image, *spec.command]
+    scope = [] if settings.ignore_cgroups else scope_argv(settings, unit=f"{container_name(spec.run_id)}.scope")
+    return [*scope, settings.podman, "run", "--detach", *flags, spec.image, *spec.command]
 
 
 # ── the per-run workspace ───────────────────────────────────────────────────
@@ -220,7 +296,8 @@ class ManagedContainer:
 
 class ContainerEngine:
     def __init__(self, settings: EngineSettings, *, euid: Callable[[], int] | None = None, uid: int | None = None,
-                 gid: int | None = None, passthrough: Sequence[str] = ()) -> None:
+                 gid: int | None = None, passthrough: Sequence[str] = (),
+                 limits: Callable[[int, EngineSettings], str | None] = limits_problem) -> None:
         # Rootless Podman runs a container as this process's own uid/gid, which
         # only a POSIX host has. Looked up here, not as a default argument (that
         # was evaluated at import and made this module unimportable on Windows);
@@ -237,6 +314,7 @@ class ContainerEngine:
         self._uid = os.getuid() if uid is None else uid
         self._gid = os.getgid() if gid is None else gid
         self._passthrough = tuple(passthrough)
+        self._limits = limits
 
     def _env(self) -> dict[str, str]:
         """From scratch: only what Podman itself needs to find its rootless
@@ -252,8 +330,11 @@ class ContainerEngine:
         return env
 
     async def _podman(self, *args: str, timeout: float | None = None) -> tuple[int, str]:
+        return await self._exec(self.settings.podman, *args, timeout=timeout)
+
+    async def _exec(self, *argv: str, timeout: float | None = None) -> tuple[int, str]:
         process = await asyncio.create_subprocess_exec(
-            self.settings.podman, *args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+            *argv, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE, env=self._env())
         try:
             out, _err = await asyncio.wait_for(process.communicate(),
@@ -266,7 +347,9 @@ class ContainerEngine:
 
     async def verify(self) -> None:
         """Refuse anything but a rootless Podman with `runsc`, run by a
-        non-root user (OD-AF-11)."""
+        non-root user (OD-AF-11), on a host where a run's resource limits
+        take effect — unless the operator chose to run without them, which is
+        said in the log every time."""
 
         if self._euid() == 0:
             raise ContainerError("the container engine is never driven as root (rootless only)")
@@ -283,15 +366,80 @@ class ContainerEngine:
             raise ContainerError("podman is not rootless")
         if (host.get("ociRuntime") or {}).get("name") != RUNTIME:
             raise ContainerError("gVisor runsc is not available to podman")
+        if self.settings.ignore_cgroups:
+            logger.warning("agents.containers.ignore_cgroups is on: contained runs have NO memory, CPU or process "
+                           "limit (memory_mb, cpus and pids_limit are not applied)")
+        else:
+            await self._verify_limits()
+
+    async def _verify_limits(self) -> None:
+        """Put a harmless process in a scope like a run's and read back the
+        limits it got."""
+
+        hint = ("a run's memory, CPU and process limits cannot be applied on this host ({}); see "
+                "docs/RUNNING_EXECUTION.md §7, or set agents.containers.ignore_cgroups to run with no limits")
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *scope_argv(self.settings), "/bin/cat", stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, env=self._env())
+        except OSError:
+            raise ContainerError(hint.format("systemd-run is unavailable")) from None
+        assert process.stdin is not None and process.stdout is not None
+        try:
+            # systemd-run becomes `cat` once it is in the scope, so an echoed
+            # line means the limits are in place, on this very process.
+            process.stdin.write(b"\n")
+            line = await asyncio.wait_for(process.stdout.readline(), 30)
+            problem = self._limits(process.pid, self.settings) if line else "no systemd user scope"
+        except (OSError, asyncio.TimeoutError):
+            problem = "no systemd user scope"
+        finally:
+            if process.returncode is None:
+                process.kill()
+            await process.wait()
+        if problem is not None:
+            raise ContainerError(hint.format(problem))
 
     async def start(self, spec: ContainerSpec) -> str:
         argv = run_argv(spec, self.settings, uid=self._uid, gid=self._gid)
         name = container_name(spec.run_id)
-        code, _out = await self._podman(*argv[1:])
+        try:
+            code, _out = await self._exec(*argv)
+        except FileNotFoundError:
+            raise ContainerError("the run's container did not start") from None
         if code != 0:
             await self._remove(name)
             raise ContainerError("the run's container did not start")
+        if not self.settings.ignore_cgroups:
+            try:
+                problem = await self._running_limits_problem(name)
+            except asyncio.TimeoutError:
+                problem = "the container cannot be inspected"
+            if problem is not None:
+                await self._stop_and_remove(name)
+                raise ContainerError(f"the run's resource limits are not in place ({problem})")
         return name
+
+    async def _running_limits_problem(self, name: str) -> str | None:
+        """Read the limits off the started sandbox itself. One that already
+        exited has nothing left to limit."""
+
+        for _ in range(3):
+            code, out = await self._podman("inspect", "--format={{.State.Running}} {{.State.Pid}}", name)
+            running, _, pid = out.strip().partition(" ")
+            if code != 0 or running not in ("true", "false"):
+                return "the container cannot be inspected"
+            if running == "false":
+                return None
+            if not pid.isdigit() or int(pid) == 0:
+                continue
+            try:
+                return self._limits(int(pid), self.settings)
+            except (FileNotFoundError, ProcessLookupError):
+                continue         # it exited between the two reads
+            except OSError:
+                return "the sandbox's cgroup cannot be read"
+        return "the container's process cannot be found"
 
     async def wait(self, name: str, *, timeout: float) -> int | None:
         """The container's exit code, or `None` if it is still running at
@@ -382,7 +530,9 @@ __all__ = [
     "EngineSettings",
     "ManagedContainer",
     "container_name",
+    "limits_problem",
     "prepare_workspace",
     "remove_workspace",
     "run_argv",
+    "scope_argv",
 ]
